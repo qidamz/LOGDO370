@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -9,17 +9,26 @@ import {
   Compass,
   MapPin,
   Minus,
+  Moon,
   Plus,
   RotateCcw,
+  Sun,
+  SunMoon,
   Truck,
   Warehouse,
 } from 'lucide-react';
-import type { DashboardStats, DeliveryOrder, Scene3DId } from '../../types/delivery';
+import type {
+  DashboardStats,
+  DeliveryOrder,
+  LightingMode,
+  Scene3DId,
+} from '../../types/delivery';
 import {
   buildDeliveryTruck,
   buildForklift,
   buildGantryCrane,
   buildModernStoreBuilding,
+  buildStreetLamp,
   buildTree,
   buildWarehouseRack,
   createRoadStripeTexture,
@@ -32,7 +41,10 @@ interface LogisticsWorld3DProps {
   stats: DashboardStats;
   activeScene: Scene3DId;
   onSelectScene: (scene: Scene3DId) => void;
-  onOpenDashboard: (tab?: 'overview' | 'map' | 'logbook' | 'whatsapp' | 'team', stageFilter?: string) => void;
+  onOpenDashboard: (
+    tab?: 'overview' | 'map' | 'logbook' | 'recap' | 'whatsapp' | 'team',
+    stageFilter?: string
+  ) => void;
   onSelectOrderFrom3D: (order: DeliveryOrder) => void;
 }
 
@@ -97,6 +109,23 @@ const SCENE_PRESETS: CameraPreset[] = [
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 
+const _dayBg = new THREE.Color(0xe8eef5);
+const _nightBg = new THREE.Color(0x050b16);
+const _dayGround = new THREE.Color(0xe6eae5);
+const _nightGround = new THREE.Color(0x0b1322);
+const _dayConcrete = new THREE.Color(0xdbe0e6);
+const _nightConcrete = new THREE.Color(0x132036);
+const _dayRoadTint = new THREE.Color(0xffffff);
+const _nightRoadTint = new THREE.Color(0x475569);
+const _dayWallTint = new THREE.Color(0xf1f5f9);
+const _nightWallTint = new THREE.Color(0x64748b);
+const _daySunColor = new THREE.Color(0xfff1d6);
+const _nightMoonColor = new THREE.Color(0x60a5fa);
+const _dayHemiSky = new THREE.Color(0xe0f2fe);
+const _nightHemiSky = new THREE.Color(0x1e3a8a);
+const _dayHemiGround = new THREE.Color(0xcbd5e1);
+const _nightHemiGround = new THREE.Color(0x050b16);
+
 function detectSoftwareGl(): boolean {
   try {
     const canvas = document.createElement('canvas');
@@ -112,6 +141,10 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+export function resolveAutoIsNight(hour: number): boolean {
+  return hour < 6 || hour >= 18;
+}
+
 export function LogisticsWorld3D({
   orders,
   stats,
@@ -124,6 +157,32 @@ export function LogisticsWorld3D({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [webglFallback, setWebglFallback] = useState(false);
   const [hoveredHotspot, setHoveredHotspot] = useState<string | null>(null);
+
+  const initialLightingMode = useMemo<LightingMode>(() => {
+    const q = new URLSearchParams(window.location.search).get('lighting');
+    if (q === 'night' || q === 'day') return q;
+    return 'auto';
+  }, []);
+
+  const [lightingMode, setLightingMode] = useState<LightingMode>(initialLightingMode);
+  const [autoHour, setAutoHour] = useState<number>(() => new Date().getHours());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setAutoHour(new Date().getHours());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const effectiveNight =
+    lightingMode === 'night'
+      ? true
+      : lightingMode === 'day'
+        ? false
+        : resolveAutoIsNight(autoHour);
+
+  const targetNightRef = useRef(effectiveNight ? 1 : 0);
+  targetNightRef.current = effectiveNight ? 1 : 0;
 
   const sceneRef = useRef(activeScene);
   sceneRef.current = activeScene;
@@ -164,7 +223,7 @@ export function LogisticsWorld3D({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.12;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.innerHTML = '';
@@ -176,13 +235,17 @@ export function LogisticsWorld3D({
     };
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
+    let currentNight = targetNightRef.current;
+
     const scene = new THREE.Scene();
-    const bgColor = new THREE.Color(0xeef0f3);
+    const bgColor = _dayBg.clone().lerp(_nightBg, currentNight);
     scene.background = bgColor;
-    scene.fog = new THREE.Fog(0xeef0f3, 72, 165);
+    const fog = new THREE.Fog(bgColor.getHex(), 70, 162);
+    scene.fog = fog;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = THREE.MathUtils.lerp(1.0, 0.16, currentNight);
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 280);
@@ -199,12 +262,12 @@ export function LogisticsWorld3D({
     controls.maxDistance = 82;
     controls.update();
 
-    // Warm sun + cool hemisphere fill
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.78);
+    // Dramatic 3-point + practical night lighting rig
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0xcbd5e1, 0.86);
     hemi.position.set(0, 45, 0);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.05);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.35);
     keyLight.position.set(34, 48, 28);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
@@ -220,22 +283,46 @@ export function LogisticsWorld3D({
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xe0f2fe, 0.65);
-    rimLight.position.set(-36, 22, -30);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    rimLight.position.set(-38, 24, -32);
     scene.add(rimLight);
 
+    // Strategic practical PointLights for vibrant Night lighting & Dock glow
+    const warehouseInteriorLight = new THREE.PointLight(0xffdfb0, 0, 28, 1.5);
+    warehouseInteriorLight.position.set(-26, 4.6, 6);
+    scene.add(warehouseInteriorLight);
+
+    const dockApronLight = new THREE.PointLight(0xbae6fd, 0, 26, 1.5);
+    dockApronLight.position.set(-16, 6.5, 6);
+    scene.add(dockApronLight);
+
+    const highwayLoopLight = new THREE.PointLight(0x93c5fd, 0, 32, 1.5);
+    highwayLoopLight.position.set(3, 8.5, 4);
+    scene.add(highwayLoopLight);
+
+    const terminalHubLight = new THREE.PointLight(0x38bdf8, 0, 32, 1.5);
+    terminalHubLight.position.set(27, 9.2, -9);
+    scene.add(terminalHubLight);
+
+    const customerPlazaLight = new THREE.PointLight(0xfde68a, 0, 30, 1.5);
+    customerPlazaLight.position.set(23, 8.0, 18);
+    scene.add(customerPlazaLight);
+
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-    const mats = createSharedMaterials(maxAnisotropy);
-    const redLiveryTex = createTruckLiveryTexture('ST CILEGON', 'DELIVERY ORDER', '#C81E1E');
-    redLiveryTex.anisotropy = maxAnisotropy;
     const roadTex = createRoadStripeTexture();
     roadTex.anisotropy = maxAnisotropy;
+    const mats = createSharedMaterials(maxAnisotropy, roadTex);
+
+    const navyLiveryTex = createTruckLiveryTexture(
+      'ST CILEGON',
+      'DELIVERY ORDER',
+      '#13447C',
+      '#FFFFFF'
+    );
+    navyLiveryTex.anisotropy = maxAnisotropy;
 
     // Ground Terrain Base (y = 0)
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(260, 260),
-      new THREE.MeshStandardMaterial({ color: 0xe6eae5, roughness: 0.94, metalness: 0.0 })
-    );
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), mats.groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
@@ -246,7 +333,6 @@ export function LogisticsWorld3D({
     waterMesh.position.set(54, 0.03, -12);
     scene.add(waterMesh);
 
-    // Clickable Zone Hitboxes for raycasting
     const interactables: THREE.Object3D[] = [];
     const registerHitbox = (
       x: number,
@@ -275,22 +361,19 @@ export function LogisticsWorld3D({
     warehouseGroup.position.set(-26, 0, 6);
     scene.add(warehouseGroup);
 
-    // Concrete loading yard apron (offset +0.025 to avoid z-fighting)
     const apron = new THREE.Mesh(new THREE.BoxGeometry(24, 0.08, 22), mats.concrete);
     apron.position.set(3, 0.04, 0);
     apron.receiveShadow = true;
     warehouseGroup.add(apron);
 
-    // Warehouse interior floor
     const whFloor = new THREE.Mesh(
       new THREE.BoxGeometry(15.2, 0.12, 13.6),
-      new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.78 })
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78 })
     );
     whFloor.position.set(-1.5, 0.08, 0);
     whFloor.receiveShadow = true;
     warehouseGroup.add(whFloor);
 
-    // Back and side walls (open front/right cutaway for Scene 2 visibility!)
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(15.4, 5.2, 0.35), mats.wallLight);
     backWall.position.set(-1.5, 2.6, -6.8);
     backWall.castShadow = true;
@@ -301,16 +384,23 @@ export function LogisticsWorld3D({
     leftWall.castShadow = true;
     warehouseGroup.add(leftWall);
 
-    // Crimson fascia stripe on walls
-    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.55, 0.4), mats.redPaint);
+    // #13447C Corporate fascia stripe on walls
+    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.55, 0.4), mats.fleetNavyPaint);
     backStripe.position.set(-1.5, 4.95, -6.8);
     warehouseGroup.add(backStripe);
 
-    const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.55, 13.9), mats.redPaint);
+    const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.55, 13.9), mats.fleetNavyPaint);
     leftStripe.position.set(-9.1, 4.95, 0);
     warehouseGroup.add(leftStripe);
 
-    // Loading dock bays on East wall (facing trucks)
+    // Interior overhead light fixture bars
+    for (const lz of [-3.5, 0, 3.5]) {
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.1, 0.28), mats.lampBulbGlow);
+      tube.position.set(-1.5, 4.85, lz);
+      warehouseGroup.add(tube);
+    }
+
+    // Loading dock bays on East wall (facing #13447C trucks)
     const dockWallTop = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.8, 13.8), mats.wallLight);
     dockWallTop.position.set(6.1, 4.3, 0);
     warehouseGroup.add(dockWallTop);
@@ -319,9 +409,12 @@ export function LogisticsWorld3D({
       const bayFrame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.7, 2.6), mats.slateMetal);
       bayFrame.position.set(6.1, 1.45, dz);
       warehouseGroup.add(bayFrame);
-      const bayRoll = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.9, 2.3), mats.redPaint);
+      const bayRoll = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.9, 2.3), mats.fleetNavyPaint);
       bayRoll.position.set(6.1, 2.35, dz);
       warehouseGroup.add(bayRoll);
+      const bayBeacon = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 1.6), mats.beaconGlow);
+      bayBeacon.position.set(6.1, 2.95, dz);
+      warehouseGroup.add(bayBeacon);
     }
 
     // Retractable / Cutaway Roof Group (lifts smoothly in Scene 2!)
@@ -331,17 +424,16 @@ export function LogisticsWorld3D({
     mainRoof.castShadow = true;
     roofGroup.add(mainRoof);
 
-    const roofCrimsonTrim = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.16, 14.4), mats.redPaint);
-    roofCrimsonTrim.position.set(-1.5, 5.48, 0);
-    roofGroup.add(roofCrimsonTrim);
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.16, 14.4), mats.fleetNavyPaint);
+    roofTrim.position.set(-1.5, 5.48, 0);
+    roofGroup.add(roofTrim);
 
-    // Rooftop sign block
-    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.75, 0.5), mats.redPaint);
+    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.75, 0.5), mats.fleetNavyPaint);
     roofSign.position.set(-1.5, 5.95, 5.2);
     roofGroup.add(roofSign);
     warehouseGroup.add(roofGroup);
 
-    // Interior Pallet Racks (4 racks with status-colored koli)
+    // Interior Pallet Racks
     const rackConfigs: Array<{ x: number; z: number; status: 'persiapan' | 'siap_kirim' | 'diterima' }> = [
       { x: -4.2, z: -4.2, status: 'persiapan' },
       { x: -4.2, z: -1.4, status: 'siap_kirim' },
@@ -354,7 +446,6 @@ export function LogisticsWorld3D({
       warehouseGroup.add(rack);
     }
 
-    // Interior Forklifts (animated along aisle)
     const forkliftA = buildForklift(mats);
     forkliftA.position.set(1.2, 0.14, -3.2);
     warehouseGroup.add(forkliftA);
@@ -364,13 +455,13 @@ export function LogisticsWorld3D({
     forkliftB.rotation.y = Math.PI;
     warehouseGroup.add(forkliftB);
 
-    // Docked Delivery Trucks outside Loading Bays
-    const dockedTruck1 = buildDeliveryTruck(mats, 'store-red', redLiveryTex);
+    // Docked #13447C Delivery Trucks outside Loading Bays
+    const dockedTruck1 = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
     dockedTruck1.position.set(9.2, 0.08, -4.2);
     dockedTruck1.rotation.y = Math.PI / 2;
     warehouseGroup.add(dockedTruck1);
 
-    const dockedTruck2 = buildDeliveryTruck(mats, 'store-red', redLiveryTex);
+    const dockedTruck2 = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
     dockedTruck2.position.set(9.2, 0.08, 0);
     dockedTruck2.rotation.y = Math.PI / 2;
     warehouseGroup.add(dockedTruck2);
@@ -381,10 +472,10 @@ export function LogisticsWorld3D({
     warehouseGroup.add(dockedTruck3);
 
     registerHitbox(-24, 3, 6, 22, 7, 18, 2, 'Gudang ST Cilegon · Rak Koli');
-    registerHitbox(-16, 2, 6, 8, 5, 14, 1, 'Loading Dock · Armada Siap Kirim');
+    registerHitbox(-16, 2, 6, 8, 5, 14, 1, 'Loading Dock · Armada #13447C');
 
     // =========================================================================
-    // ZONE 3: CURVED ROAD NETWORK & ANIMATED FLEET (Center x=0, z=0)
+    // ZONE 3: CURVED ROAD NETWORK & ANIMATED #13447C FLEET
     // =========================================================================
     const mainRouteCurve = new THREE.CatmullRomCurve3(
       [
@@ -403,31 +494,21 @@ export function LogisticsWorld3D({
 
     const roadTubeGeo = new THREE.TubeGeometry(mainRouteCurve, 96, 1.85, 4, true);
     roadTubeGeo.scale(1, 0.03, 1);
-    const roadMesh = new THREE.Mesh(
-      roadTubeGeo,
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        map: roadTex,
-        roughness: 0.85,
-        metalness: 0.02,
-      })
-    );
+    const roadMesh = new THREE.Mesh(roadTubeGeo, mats.roadMat);
     roadMesh.position.y = 0.06;
     roadMesh.receiveShadow = true;
     scene.add(roadMesh);
 
-    // Connector spur from Warehouse Apron to Main Loop
     const spurRoad = new THREE.Mesh(
       new THREE.BoxGeometry(10, 0.05, 3.2),
-      new THREE.MeshStandardMaterial({ color: 0xb8bec7, roughness: 0.85 })
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })
     );
     spurRoad.position.set(-14, 0.05, 12);
     scene.add(spurRoad);
 
-    // Moving Delivery Trucks along main route spline
     const movingTrucks: Array<{ mesh: THREE.Group; offset: number; speed: number }> = [
-      { mesh: buildDeliveryTruck(mats, 'store-red', redLiveryTex), offset: 0.05, speed: 0.038 },
-      { mesh: buildDeliveryTruck(mats, 'store-red', redLiveryTex), offset: 0.38, speed: 0.034 },
+      { mesh: buildDeliveryTruck(mats, 'store-navy', navyLiveryTex), offset: 0.05, speed: 0.038 },
+      { mesh: buildDeliveryTruck(mats, 'store-navy', navyLiveryTex), offset: 0.38, speed: 0.034 },
       { mesh: buildDeliveryTruck(mats, 'sewa-white'), offset: 0.72, speed: 0.031 },
     ];
     for (const mt of movingTrucks) {
@@ -452,13 +533,12 @@ export function LogisticsWorld3D({
     gantryCrane.position.set(2, 0.16, 0);
     hubGroup.add(gantryCrane);
 
-    // Container stacks
     const containerGeo = new THREE.BoxGeometry(4.0, 1.65, 1.75);
     const containerCoords: Array<[number, number, number, THREE.Material]> = [
-      [-6.2, 0.98, -4.5, mats.redPaint],
+      [-6.2, 0.98, -4.5, mats.fleetNavyPaint],
       [-6.2, 2.63, -4.5, mats.whitePaint],
       [-6.2, 0.98, -2.2, mats.slateMetal],
-      [-6.2, 0.98, 3.8, mats.redPaint],
+      [-6.2, 0.98, 3.8, mats.fleetNavyPaint],
       [-6.2, 0.98, 6.0, mats.statusReady],
     ];
     for (const [cx, cy, cz, cMat] of containerCoords) {
@@ -468,7 +548,7 @@ export function LogisticsWorld3D({
       hubGroup.add(c);
     }
 
-    const hubTruck = buildDeliveryTruck(mats, 'store-red', redLiveryTex);
+    const hubTruck = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
     hubTruck.position.set(2, 0.16, 6.2);
     hubTruck.rotation.y = Math.PI / 2;
     hubGroup.add(hubTruck);
@@ -487,7 +567,7 @@ export function LogisticsWorld3D({
     cityPlaza.receiveShadow = true;
     cityGroup.add(cityPlaza);
 
-    const b1 = buildModernStoreBuilding(mats, 5.2, 8.2, 4.6, 'crimson-tower');
+    const b1 = buildModernStoreBuilding(mats, 5.2, 8.2, 4.6, 'navy-tower');
     b1.position.set(4.5, 0.12, -2.5);
     cityGroup.add(b1);
 
@@ -499,7 +579,7 @@ export function LogisticsWorld3D({
     b3.position.set(-4.2, 0.12, 3.6);
     cityGroup.add(b3);
 
-    const customerTruck = buildDeliveryTruck(mats, 'store-red', redLiveryTex);
+    const customerTruck = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
     customerTruck.position.set(2.5, 0.12, 4.6);
     customerTruck.rotation.y = -Math.PI / 3;
     cityGroup.add(customerTruck);
@@ -507,8 +587,27 @@ export function LogisticsWorld3D({
     registerHitbox(23, 4, 18, 20, 9, 16, 5, 'Zona Pengiriman Customer');
 
     // =========================================================================
-    // LANDSCAPING TREES (Balanced Isometric Clusters)
+    // STREET LAMPS & LANDSCAPING TREES
     // =========================================================================
+    const lampCoords: Array<[number, number, number]> = [
+      [-15, 13.8, -Math.PI / 2],
+      [-5, 13.2, -Math.PI / 2],
+      [2, 5.4, Math.PI / 4],
+      [11, -2.8, Math.PI / 4],
+      [19, -5.2, Math.PI / 2],
+      [24, 5.2, Math.PI],
+      [17, 13.2, -Math.PI * 0.7],
+      [6, 15.2, -Math.PI / 2],
+      [-12, -1.5, 0],
+      [29, 11.5, -Math.PI / 2],
+    ];
+    for (const [lx, lz, lrot] of lampCoords) {
+      const lamp = buildStreetLamp(mats);
+      lamp.position.set(lx, 0, lz);
+      lamp.rotation.y = lrot;
+      scene.add(lamp);
+    }
+
     const treeCoords: Array<[number, number, number]> = [
       [-37, -6, 1.05],
       [-38, 2, 0.9],
@@ -655,7 +754,48 @@ export function LogisticsWorld3D({
       lastTimeMs = nowMs;
       const elapsed = (nowMs - startTimeMs) / 1000;
 
-      // Animate moving trucks along spline
+      // Smooth Day / Night Dramatic Lighting Transition
+      currentNight = THREE.MathUtils.damp(currentNight, targetNightRef.current, 7.5, dt);
+      if (Math.abs(targetNightRef.current - currentNight) < 0.01) {
+        currentNight = targetNightRef.current;
+      }
+
+      bgColor.copy(_dayBg).lerp(_nightBg, currentNight);
+      fog.color.copy(bgColor);
+      scene.environmentIntensity = THREE.MathUtils.lerp(1.0, 0.16, currentNight);
+
+      mats.groundMat.color.copy(_dayGround).lerp(_nightGround, currentNight);
+      mats.concrete.color.copy(_dayConcrete).lerp(_nightConcrete, currentNight);
+      mats.roadMat.color.copy(_dayRoadTint).lerp(_nightRoadTint, currentNight);
+      mats.wallLight.color.copy(_dayWallTint).lerp(_nightWallTint, currentNight);
+
+      hemi.color.copy(_dayHemiSky).lerp(_nightHemiSky, currentNight);
+      hemi.groundColor.copy(_dayHemiGround).lerp(_nightHemiGround, currentNight);
+      hemi.intensity = THREE.MathUtils.lerp(0.88, 0.34, currentNight);
+
+      keyLight.color.copy(_daySunColor).lerp(_nightMoonColor, currentNight);
+      keyLight.intensity = THREE.MathUtils.lerp(2.4, 0.65, currentNight);
+
+      // Subtle living rim shimmer across the #13447C fleet clearcoat
+      const beaconPulse = 0.85 + Math.sin(elapsed * 2.6) * 0.25;
+      rimLight.intensity = THREE.MathUtils.lerp(1.0, 1.55, currentNight) + Math.sin(elapsed * 0.9) * 0.08;
+
+      warehouseInteriorLight.intensity = THREE.MathUtils.lerp(0.8, 28, currentNight);
+      dockApronLight.intensity = THREE.MathUtils.lerp(0, 22, currentNight);
+      highwayLoopLight.intensity = THREE.MathUtils.lerp(0, 18, currentNight);
+      terminalHubLight.intensity = THREE.MathUtils.lerp(0, 22, currentNight);
+      customerPlazaLight.intensity = THREE.MathUtils.lerp(0, 24, currentNight);
+
+      mats.headlightGlow.emissiveIntensity = THREE.MathUtils.lerp(0.45, 3.6, currentNight);
+      mats.taillightGlow.emissiveIntensity = THREE.MathUtils.lerp(0.3, 2.6, currentNight);
+      mats.headlightBeam.opacity = currentNight * 0.22;
+      mats.lampBulbGlow.emissiveIntensity = THREE.MathUtils.lerp(0.15, 3.2, currentNight);
+      mats.lampPoolGlow.opacity = currentNight * 0.48;
+      mats.windowGlow.emissiveIntensity = THREE.MathUtils.lerp(0.06, 2.2, currentNight);
+      mats.beaconGlow.emissiveIntensity = THREE.MathUtils.lerp(0.35, 2.6, currentNight) * beaconPulse;
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(1.12, 1.28, currentNight);
+
+      // Animate moving #13447C trucks along spline
       for (const mt of movingTrucks) {
         const t = (elapsed * mt.speed + mt.offset) % 1;
         const lookT = (t + 0.012) % 1;
@@ -665,7 +805,6 @@ export function LogisticsWorld3D({
         mt.mesh.lookAt(_vec3B);
       }
 
-      // Animate warehouse forklifts & gantry crane trolley
       forkliftA.position.z = Math.sin(elapsed * 0.7) * 3.4;
       forkliftA.rotation.y = Math.cos(elapsed * 0.7) >= 0 ? 0 : Math.PI;
       forkliftB.position.z = -Math.sin(elapsed * 0.55) * 3.2;
@@ -727,40 +866,60 @@ export function LogisticsWorld3D({
   const spotlightOrder =
     orders.find((o) => o.stage === currentPreset.stageKey) ?? orders[0];
 
+  const surfaceCard = effectiveNight
+    ? 'bg-[#0B1626]/95 border-white/15 text-slate-100'
+    : 'bg-white/95 border-slate-200/90 text-slate-900';
+
+  const mutedText = effectiveNight ? 'text-slate-400' : 'text-slate-600';
+  const secondaryBtn = effectiveNight
+    ? 'text-slate-100 bg-white/10 hover:bg-white/15 border-white/15'
+    : 'text-slate-800 bg-slate-100 hover:bg-slate-200 border-slate-200';
+
   return (
     <div
-      className="relative w-full h-screen overflow-hidden bg-[#EEF0F3] select-none"
+      className={`relative w-full h-screen overflow-hidden select-none transition-colors duration-500 ${
+        effectiveNight ? 'bg-[#07101E]' : 'bg-[#E8EEF5]'
+      }`}
       data-testid="world-3d-root"
       data-scene={activeScene}
+      data-lighting={effectiveNight ? 'night' : 'day'}
     >
-      {/* Top Bar Contract: 3 clean zones matching Video 1 */}
-      <header className="relative z-20 flex items-center justify-between gap-8 px-6 lg:px-10 h-16 bg-white/95 border-b border-slate-200/80">
-        {/* Zone 1: Single text element wordmark */}
+      {/* Top Bar Contract: 3 clean zones matching Video 1, harmonized to #13447C */}
+      <header
+        className={`relative z-20 flex items-center justify-between gap-8 px-6 lg:px-10 h-16 border-b transition-colors duration-500 ${
+          effectiveNight
+            ? 'bg-[#0B1626]/95 border-white/12 text-slate-100'
+            : 'bg-white/95 border-slate-200/80 text-slate-900'
+        }`}
+      >
         <button
           type="button"
           onClick={() => onSelectScene(1)}
-          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-red-600 rounded-md"
+          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#13447C] rounded-md"
         >
-          <span className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-[#C81E1E] text-white font-display font-bold text-sm">
+          <span className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-[#13447C] text-white font-display font-bold text-sm">
             CD
           </span>
-          <span className="text-lg font-display font-bold tracking-tight text-slate-900">
+          <span className="text-lg font-display font-bold tracking-tight">
             Cilegon DO
           </span>
         </button>
 
-        {/* Zone 2: 4-5 concise single-line nav links */}
         <nav
           aria-label="Navigasi Utama"
-          className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
+          className={`hidden md:flex items-center gap-7 text-sm font-medium ${
+            effectiveNight ? 'text-slate-300' : 'text-slate-600'
+          }`}
         >
           <button
             type="button"
             onClick={() => onSelectScene(1)}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
               activeScene === 1
-                ? 'border-[#C81E1E] text-slate-900 font-semibold'
-                : 'border-transparent hover:text-slate-900'
+                ? effectiveNight
+                  ? 'border-sky-400 text-white font-semibold'
+                  : 'border-[#13447C] text-slate-900 font-semibold'
+                : 'border-transparent hover:text-sky-500'
             }`}
           >
             Loading Store
@@ -770,8 +929,10 @@ export function LogisticsWorld3D({
             onClick={() => onSelectScene(2)}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
               activeScene === 2
-                ? 'border-[#C81E1E] text-slate-900 font-semibold'
-                : 'border-transparent hover:text-slate-900'
+                ? effectiveNight
+                  ? 'border-sky-400 text-white font-semibold'
+                  : 'border-[#13447C] text-slate-900 font-semibold'
+                : 'border-transparent hover:text-sky-500'
             }`}
           >
             Gudang Koli
@@ -779,32 +940,31 @@ export function LogisticsWorld3D({
           <button
             type="button"
             onClick={() => onOpenDashboard('map')}
-            className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors cursor-pointer"
+            className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-sky-500 transition-colors cursor-pointer"
           >
             Peta Rute
           </button>
           <button
             type="button"
-            onClick={() => onOpenDashboard('whatsapp')}
-            className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors cursor-pointer"
+            onClick={() => onOpenDashboard('recap')}
+            className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-sky-500 transition-colors cursor-pointer"
           >
-            Notifikasi WA
+            Rekap Wilayah
           </button>
           <button
             type="button"
-            onClick={() => onOpenDashboard('logbook')}
-            className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors cursor-pointer"
+            onClick={() => onOpenDashboard('whatsapp')}
+            className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-sky-500 transition-colors cursor-pointer"
           >
-            Logbook DO
+            Notifikasi WA
           </button>
         </nav>
 
-        {/* Zone 3: 1 primary CTA */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
             onClick={() => onOpenDashboard('overview')}
-            className="px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A91818] rounded-md transition-colors whitespace-nowrap shrink-0 shadow-sm cursor-pointer"
+            className="px-4 py-2 text-xs font-semibold text-white bg-[#13447C] hover:bg-[#0F3562] rounded-md transition-colors whitespace-nowrap shrink-0 shadow-sm cursor-pointer"
           >
             Buka Dashboard OS
           </button>
@@ -819,19 +979,19 @@ export function LogisticsWorld3D({
       />
 
       {webglFallback && (
-        <div className="absolute inset-x-0 top-16 bottom-0 z-0 flex items-center justify-center bg-[#EEF0F3] p-8">
+        <div className="absolute inset-x-0 top-16 bottom-0 z-0 flex items-center justify-center bg-[#E8EEF5] p-8">
           <div className="max-w-md rounded-xl bg-white p-6 border border-slate-200 text-center">
-            <Truck className="w-10 h-10 text-[#C81E1E] mx-auto mb-3" />
+            <Truck className="w-10 h-10 text-[#13447C] mx-auto mb-3" />
             <h2 className="text-lg font-display font-bold text-slate-900">
               Pratinjau 3D Memerlukan WebGL
             </h2>
             <p className="text-sm text-slate-600 mt-1">
-              Anda tetap dapat memantau seluruh 126 Delivery Order secara langsung di Dashboard OS & Peta Interaktif.
+              Anda tetap dapat memantau seluruh {stats.totalDo} Delivery Order secara langsung di Dashboard OS &amp; Peta Interaktif.
             </p>
             <button
               type="button"
               onClick={() => onOpenDashboard('overview')}
-              className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] rounded-md cursor-pointer"
+              className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-[#13447C] rounded-md cursor-pointer"
             >
               Masuk ke Dashboard OS
             </button>
@@ -839,37 +999,63 @@ export function LogisticsWorld3D({
         </div>
       )}
 
-      {/* Left Hero Block matching Video 1 layout (solid/rgba surface, zero backdrop-blur over WebGL) */}
+      {/* Left Hero Block (zero backdrop-blur over WebGL) */}
       <section
         aria-label="Ringkasan Monitoring"
-        className="pointer-events-auto absolute z-10 left-6 lg:left-10 top-22 lg:top-24 max-w-[380px] bg-white/95 border border-slate-200/90 rounded-xl p-5 shadow-sm"
+        className={`pointer-events-auto absolute z-10 left-6 lg:left-10 top-22 lg:top-24 max-w-[380px] border rounded-xl p-5 shadow-sm transition-colors duration-500 ${surfaceCard}`}
       >
-        <p className="text-xs font-medium text-[#C81E1E] tracking-tight">
+        <p
+          className={`text-xs font-semibold tracking-tight ${
+            effectiveNight ? 'text-sky-300' : 'text-[#13447C]'
+          }`}
+        >
           ST Cilegon &amp; IE Cilegon · Real-Time Delivery Monitor
         </p>
-        <h1 className="mt-2 text-2xl lg:text-3xl font-display font-bold text-slate-900 leading-tight text-balance">
+        <h1 className="mt-2 text-2xl lg:text-3xl font-display font-bold leading-tight text-balance">
           Monitoring Delivery Order Store dari Gudang hingga Customer
         </h1>
-        <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-          Pantau kesiapan koli, alokasi RT armada, peta rute pengiriman Banten, serta notifikasi WhatsApp otomatis dalam satu sistem terpadu.
+        <p className={`mt-3 text-sm leading-relaxed ${mutedText}`}>
+          Armada biru #13447C dengan pencahayaan siang/malam otomatis, pemantauan rute Banten, rekapitulasi wilayah, dan notifikasi WhatsApp.
         </p>
 
-        {/* Unboxed tabular summary line */}
-        <div className="mt-4 pt-3.5 border-t border-slate-200/80 flex items-center gap-4 text-xs font-medium text-slate-700 tabular-nums">
+        <div
+          className={`mt-4 pt-3.5 border-t flex items-center gap-4 text-xs font-medium tabular-nums ${
+            effectiveNight
+              ? 'border-white/12 text-slate-300'
+              : 'border-slate-200/80 text-slate-700'
+          }`}
+        >
           <span>
-            <strong className="text-slate-900 font-mono">{stats.totalDo}</strong> DO Aktif
+            <strong
+              className={`font-mono ${effectiveNight ? 'text-white' : 'text-slate-900'}`}
+            >
+              {stats.totalDo}
+            </strong>{' '}
+            DO Aktif
           </span>
-          <span aria-hidden="true" className="text-slate-300">
+          <span aria-hidden="true" className="opacity-40">
             ·
           </span>
           <span>
-            <strong className="text-slate-900 font-mono">{stats.totalKoli}</strong> Total Koli
+            <strong
+              className={`font-mono ${effectiveNight ? 'text-white' : 'text-slate-900'}`}
+            >
+              {stats.totalKoli}
+            </strong>{' '}
+            Total Koli
           </span>
-          <span aria-hidden="true" className="text-slate-300">
+          <span aria-hidden="true" className="opacity-40">
             ·
           </span>
           <span>
-            <strong className="text-emerald-700 font-mono">{stats.completionRate}%</strong> Diterima
+            <strong
+              className={`font-mono ${
+                effectiveNight ? 'text-emerald-300' : 'text-emerald-700'
+              }`}
+            >
+              {stats.completionRate}%
+            </strong>{' '}
+            Diterima
           </span>
         </div>
 
@@ -877,16 +1063,16 @@ export function LogisticsWorld3D({
           <button
             type="button"
             onClick={() => onOpenDashboard('overview')}
-            className="px-4 py-2.5 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A91818] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-4 py-2.5 text-xs font-semibold text-white bg-[#13447C] hover:bg-[#0F3562] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Buka Dashboard OS
           </button>
           <button
             type="button"
-            onClick={() => onOpenDashboard('map')}
-            className="px-4 py-2.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => onOpenDashboard('recap')}
+            className={`px-4 py-2.5 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${secondaryBtn}`}
           >
-            Lihat Peta Interaktif
+            Rekap Wilayah &amp; Export
           </button>
         </div>
       </section>
@@ -895,43 +1081,55 @@ export function LogisticsWorld3D({
       {spotlightOrder && (
         <aside
           aria-label="Sorotan Zona 3D"
-          className="hidden sm:block pointer-events-auto absolute z-10 right-6 lg:right-10 bottom-24 w-72 bg-white/94 border border-slate-200/90 rounded-xl p-4 shadow-sm"
+          className={`hidden sm:block pointer-events-auto absolute z-10 right-6 lg:right-10 bottom-24 w-72 border rounded-xl p-4 shadow-sm transition-colors duration-500 ${surfaceCard}`}
         >
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-            <span className="font-semibold text-slate-900 truncate">
+          <div className={`flex items-center justify-between gap-2 text-xs ${mutedText}`}>
+            <span
+              className={`font-semibold truncate ${
+                effectiveNight ? 'text-white' : 'text-slate-900'
+              }`}
+            >
               {hoveredHotspot || currentPreset.label}
             </span>
-            <span className="font-mono text-[#C81E1E] shrink-0">
+            <span
+              className={`font-mono shrink-0 ${
+                effectiveNight ? 'text-sky-300' : 'text-[#13447C]'
+              }`}
+            >
               {stats.counts[currentPreset.stageKey]} DO
             </span>
           </div>
-          <div className="mt-2 pt-2 border-t border-slate-100">
-            <p className="text-xs font-mono font-semibold text-slate-800 truncate">
+          <div
+            className={`mt-2 pt-2 border-t ${
+              effectiveNight ? 'border-white/10' : 'border-slate-100'
+            }`}
+          >
+            <p className="text-xs font-mono font-semibold text-sky-500 truncate">
               {spotlightOrder.noDo}
             </p>
-            <p className="text-sm font-medium text-slate-900 truncate mt-0.5">
+            <p className="text-sm font-medium truncate mt-0.5">
               {spotlightOrder.customerName}
             </p>
-            <p className="text-xs text-slate-500 truncate mt-0.5">
-              {spotlightOrder.koli} Koli · {spotlightOrder.region}
+            <p className={`text-xs truncate mt-0.5 ${mutedText}`}>
+              {spotlightOrder.koli} Koli · {spotlightOrder.cityCategory}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onSelectOrderFrom3D(spotlightOrder)}
-            className="mt-3 w-full py-1.5 px-3 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors cursor-pointer"
+            className={`mt-3 w-full py-1.5 px-3 text-xs font-semibold border rounded-md transition-colors cursor-pointer ${secondaryBtn}`}
           >
             Inspeksi DO di Dashboard
           </button>
         </aside>
       )}
 
-      {/* Bottom Collapsible 3D Scene Dock (matching Video 1 switcher bar + Three.js skill dock) */}
+      {/* Bottom Collapsible 3D Scene + Time-of-Day Lighting Dock */}
       <div className="pointer-events-auto absolute z-20 bottom-5 left-6 lg:left-10 flex flex-col items-start gap-2">
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white/95 border border-slate-200 rounded-md shadow-sm hover:bg-slate-50 cursor-pointer"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-md shadow-sm cursor-pointer ${surfaceCard}`}
         >
           {dockCollapsed ? (
             <>
@@ -948,51 +1146,101 @@ export function LogisticsWorld3D({
 
         {!dockCollapsed && (
           <div
-            role="tablist"
-            aria-label="Pilih Zona 3D"
-            className="flex items-center gap-1.5 p-1.5 bg-white/95 border border-slate-200 rounded-lg shadow-sm overflow-x-auto max-w-[92vw]"
+            className={`flex flex-wrap items-center gap-2 p-1.5 border rounded-lg shadow-sm max-w-[92vw] transition-colors duration-500 ${surfaceCard}`}
           >
-            {SCENE_PRESETS.map((preset) => {
-              const active = preset.id === activeScene;
-              const Icon =
-                preset.id === 1
-                  ? Truck
-                  : preset.id === 2
-                    ? Warehouse
-                    : preset.id === 3
-                      ? Compass
-                      : preset.id === 4
-                        ? Box
-                        : MapPin;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onSelectScene(preset.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#C81E1E] text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{preset.shortLabel}</span>
-                </button>
-              );
-            })}
+            <div
+              role="tablist"
+              aria-label="Pilih Zona 3D"
+              className="flex items-center gap-1 overflow-x-auto"
+            >
+              {SCENE_PRESETS.map((preset) => {
+                const active = preset.id === activeScene;
+                const Icon =
+                  preset.id === 1
+                    ? Truck
+                    : preset.id === 2
+                      ? Warehouse
+                      : preset.id === 3
+                        ? Compass
+                        : preset.id === 4
+                          ? Box
+                          : MapPin;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onSelectScene(preset.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-[#13447C] text-white'
+                        : effectiveNight
+                          ? 'text-slate-300 hover:bg-white/10'
+                          : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{preset.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              aria-label="Mode Pencahayaan Pagi dan Malam"
+              className={`flex items-center gap-1 pl-2 border-l ${
+                effectiveNight ? 'border-white/15' : 'border-slate-200'
+              }`}
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Auto', Icon: SunMoon },
+                  { id: 'day', label: 'Pagi', Icon: Sun },
+                  { id: 'night', label: 'Malam', Icon: Moon },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = lightingMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setLightingMode(id)}
+                    aria-pressed={active}
+                    title={
+                      id === 'auto'
+                        ? `Otomatis (${effectiveNight ? 'Malam Aktif' : 'Pagi Terang'})`
+                        : `Mode ${label}`
+                    }
+                    className={`inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#13447C] text-white'
+                        : effectiveNight
+                          ? 'text-slate-300 hover:bg-white/10'
+                          : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Bottom-Right Zoom & Reset Camera Controls (matching Video 1) */}
-      <div className="pointer-events-auto absolute z-20 bottom-5 right-6 lg:right-10 flex items-center gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
+      {/* Bottom-Right Zoom & Reset Camera Controls */}
+      <div
+        className={`pointer-events-auto absolute z-20 bottom-5 right-6 lg:right-10 flex items-center gap-1.5 border rounded-lg p-1 shadow-sm transition-colors duration-500 ${surfaceCard}`}
+      >
         <button
           type="button"
           aria-label="Perbesar Kamera 3D"
           onClick={() => cameraActionRef.current?.zoomBy(0.82)}
-          className="w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 cursor-pointer"
+          className={`w-9 h-9 inline-flex items-center justify-center rounded-md cursor-pointer ${
+            effectiveNight ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+          }`}
         >
           <Plus className="w-4 h-4" />
         </button>
@@ -1000,7 +1248,9 @@ export function LogisticsWorld3D({
           type="button"
           aria-label="Perkecil Kamera 3D"
           onClick={() => cameraActionRef.current?.zoomBy(1.2)}
-          className="w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 cursor-pointer"
+          className={`w-9 h-9 inline-flex items-center justify-center rounded-md cursor-pointer ${
+            effectiveNight ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+          }`}
         >
           <Minus className="w-4 h-4" />
         </button>
@@ -1008,7 +1258,9 @@ export function LogisticsWorld3D({
           type="button"
           aria-label="Reset Kamera 3D"
           onClick={() => cameraActionRef.current?.resetView()}
-          className="w-9 h-9 inline-flex items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 cursor-pointer"
+          className={`w-9 h-9 inline-flex items-center justify-center rounded-md cursor-pointer ${
+            effectiveNight ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+          }`}
         >
           <RotateCcw className="w-4 h-4" />
         </button>

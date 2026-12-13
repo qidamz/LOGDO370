@@ -20,6 +20,26 @@ export interface TimelineEntry {
   note?: string;
 }
 
+export type CityCategory =
+  | 'Kota Cilegon'
+  | 'Kota Serang'
+  | 'Kab. Serang'
+  | 'Kab. Lebak'
+  | 'Kab. Pandeglang'
+  | 'Kota Tangerang'
+  | 'Luar Banten';
+
+export interface CityContributionPoint {
+  city: CityCategory;
+  totalDo: number;
+  totalKoli: number;
+  deliveredDo: number;
+  activeDo: number;
+  percentage: number;
+  avgDistanceKm: number;
+  topAreas: string[];
+}
+
 export interface DeliveryOrder {
   id: string;
   no: number;
@@ -37,6 +57,7 @@ export interface DeliveryOrder {
   health: DOHealth;
   fleetType: FleetType;
   region: string;
+  cityCategory: CityCategory;
   lat: number;
   lng: number;
   distanceKm: number;
@@ -99,3 +120,5 @@ export interface DashboardStats {
 }
 
 export type Scene3DId = 1 | 2 | 3 | 4 | 5;
+export type LightingMode = 'auto' | 'day' | 'night';
+

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  BarChart3,
   Box,
   ClipboardList,
   LayoutDashboard,
@@ -24,12 +25,19 @@ import {
   StatusMixDonut,
   StoreOverviewPanel,
 } from './HaloraWidgets';
+import { CityRecapView } from './CityRecapView';
 import { InteractiveRouteMap } from './InteractiveRouteMap';
 import { LogbookTableView } from './LogbookTableView';
 import { TeamFleetView } from './TeamFleetView';
 import { WhatsAppCenterView } from './WhatsAppCenterView';
 
-export type DashboardTab = 'overview' | 'map' | 'logbook' | 'whatsapp' | 'team';
+export type DashboardTab =
+  | 'overview'
+  | 'map'
+  | 'logbook'
+  | 'recap'
+  | 'whatsapp'
+  | 'team';
 
 interface DashboardOSProps {
   orders: DeliveryOrder[];
@@ -70,6 +78,7 @@ interface DashboardOSProps {
   }) => Promise<void>;
   onUpdateRules: (next: WhatsAppRules) => Promise<void>;
   onBackTo3D: () => void;
+  onNotify: (msg: string) => void;
   toastMessage: string | null;
 }
 
@@ -96,6 +105,7 @@ export function DashboardOS({
   onCreateOrder,
   onUpdateRules,
   onBackTo3D,
+  onNotify,
   toastMessage,
 }: DashboardOSProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -111,6 +121,7 @@ export function DashboardOS({
         o.noDo.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
         o.address.toLowerCase().includes(q) ||
+        o.cityCategory.toLowerCase().includes(q) ||
         o.noRt.toLowerCase().includes(q) ||
         o.noReceipt.toLowerCase().includes(q)
       );
@@ -134,6 +145,7 @@ export function DashboardOS({
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'map', label: 'Peta Rute', icon: MapIcon },
     { id: 'logbook', label: 'Data DO', icon: ClipboardList },
+    { id: 'recap', label: 'Rekap Wilayah', icon: BarChart3 },
     { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
     { id: 'team', label: 'Armada & Tim', icon: Users },
   ];
@@ -164,7 +176,7 @@ export function DashboardOS({
             onClick={onBackTo3D}
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
           >
-            <Box className="w-3.5 h-3.5 text-[#EF4444]" />
+            <Box className="w-3.5 h-3.5 text-sky-400" />
             <span>Kembali ke 3D</span>
           </button>
           <span className="text-base font-display font-bold tracking-tight text-white whitespace-nowrap">
@@ -397,6 +409,20 @@ export function DashboardOS({
               onAdvanceStage={onAdvanceStage}
               onSendWhatsApp={(order) => onSendWhatsApp(order)}
               onCreateOrder={onCreateOrder}
+              onNotifyExport={onNotify}
+            />
+          )}
+
+          {activeTab === 'recap' && (
+            <CityRecapView
+              orders={filteredOrders}
+              selectedDay={selectedDay}
+              onSelectDay={onSelectDay}
+              onInspectOrder={(order) => {
+                onSelectOrderId(order.id);
+                onTabChange('map');
+              }}
+              onNotifyExport={onNotify}
             />
           )}
 

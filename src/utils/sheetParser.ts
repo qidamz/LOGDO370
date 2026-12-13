@@ -1,4 +1,6 @@
 import type {
+  CityCategory,
+  CityContributionPoint,
   DOHealth,
   DOStage,
   DailyVolumePoint,
@@ -183,6 +185,88 @@ export function normalizeDoStatus(
   };
 }
 
+export const CITY_CATEGORIES: CityCategory[] = [
+  'Kota Cilegon',
+  'Kota Serang',
+  'Kab. Serang',
+  'Kab. Pandeglang',
+  'Kab. Lebak',
+  'Kota Tangerang',
+  'Luar Banten',
+];
+
+export function classifyAddressCity(
+  address: string,
+  customerName = ''
+): CityCategory {
+  const combined = `${customerName} ${address}`.toUpperCase();
+
+  // 1. Luar Banten (Ekspedisi / Jabodetabek non-Tangerang / Jawa Barat / Jawa Timur)
+  if (
+    /SURABAYA|TEGALSARI|EMBONG MALANG|TASIKMALAYA|BUNGUR SARI|CIANJUR|BOGOR|JONGGOL|CITRA INDAH|JAWA BARAT|PAJAJARAN|SUKASARI/.test(
+      combined
+    )
+  ) {
+    return 'Luar Banten';
+  }
+
+  // 2. Kota Tangerang / Tangerang Raya
+  if (
+    /TANGERANG|ALAM SUTERA|ALSUT|BSD\b|KARAWACI|KELAPADUA|KELAPA DUA|BENCONGAN|CIPUTAT|CIRENDEU|TANGSEL/.test(
+      combined
+    )
+  ) {
+    return 'Kota Tangerang';
+  }
+
+  // 3. Kab. Pandeglang
+  if (
+    /PANDEGLANG|PDLG|LABUAN|CIGONDANG|MENES|ALASWANGI|MAJASARI|KARATON|SARUNI|GARDU TANJAK/.test(
+      combined
+    )
+  ) {
+    return 'Kab. Pandeglang';
+  }
+
+  // 4. Kab. Lebak
+  if (
+    /RANGKASBITUNG|WARUNGGUNUNG|CILELES|SAJIR|KAB\.?\s*LEBAK|\bLEBAK\b/.test(
+      combined
+    )
+  ) {
+    return 'Kab. Lebak';
+  }
+
+  // 5. Kab. Serang (before Kota Serang so Serang Timur/Barat & Taman Krakatau/BMW match accurately)
+  if (
+    /KAB\.?\s*SERANG|KAB\.?\s*SRG|KRAMATWATU|SERDANG|TAMAN KRAKATAU|MARGATANI|WARINGIN\s*KURUNG|WARINGINKURUNG|SUKABARES|PULOAMPEL|MARGASARI|BOJONEGARA|MANGKUNEGARA|ANYER|CIKONENG|MEKARSARI|CIRUAS|PELAWAD|PELAWAT|PONTANG|PABUARAN|SINDANGHEULA|PAMARAYAN|DAHU|CITRA GARDEN BMW|PURI TAMBAK|TAMBAK|VILA PERMATA HIJAU|VILLA PERMATA HIJAU/.test(
+      combined
+    )
+  ) {
+    return 'Kab. Serang';
+  }
+
+  // 6. Kota Serang
+  if (
+    /KOTA\.?\s*SERANG|KEC\.?\s*SERANG|CIPOCOK|CIPOCO|BANJAR\s*AGUNG|BANJARSARI|PRIME POINT|KARUNDANG|CITRA GADING|TAKTAKAN|PANGGUNGJATI|SEPANG|WIDYA RESIDENCE|WIDYA ASRI|LOPANG|UNYUR|BANTEN LESTARI|CIPARE|CIMUNCANG|LONTAR|KARANGANTU|KASEMEN|KALIGANDU|TAMAN MUTIARA|KAGUNGAN|RAHAYU RESIDENCE|KP3B|PALIMA|LOTTE MART|KEPANDEAN|SEION|GRIYA PRAJA|CITRALAND PURI SERANG|PURI SERANG HIJAU|GRAND SERANG|GRAHA RINJANI|KEL\.?\s*KIARA|\bSERANG\b/.test(
+      combined
+    )
+  ) {
+    return 'Kota Serang';
+  }
+
+  // 7. Kota Cilegon (explicit keywords + fallback for Store Cilegon home zone)
+  if (
+    /CILEGON|PCI|KEDALEMAN|CIBEBER|CIBEBE|JOMBANG|MASIGIT|PANGGUNGRAWI|SUKMAJAYA|BAGENDUNG|GRAND SUTERA|PURWAKARTA|PURWAARTA|PURAKARTA|KEBON\s*DALEM|KEBONDALEM|KOTABUMI|GRAND CENDANA|METRO CILEGON|YASIN BEJI|KHYSIN BJI|CITANGKIL|KRENCENG|KEBON\s*SARI|SUTAMI|SUTANI|GEROGOL|GROGOL|KOTASARI|GEREM|BROWNSTONE|PULOMERA|PULOMERAK|MERAK|SURALAYA|TAMAN\s*SARI|TAMANSARI|ARGA BAJAPURA|ARGA MALABAR|BENDUNGAN|CIWEDUS|PEGANTUNGAN|SUMAMPIR|SAMBIRATA|INFORMA CILEGON|PURI CILEGON|GRAND CILEGON|GOLDEN PARADISE|CAMELIA RESIDENCE|BCA BUKIT|BUKIT 12|TAMAN PESONA|BUMI HARAPAN SEJAHTERA/.test(
+      combined
+    )
+  ) {
+    return 'Kota Cilegon';
+  }
+
+  return 'Kota Cilegon';
+}
+
 interface GeoAnchor {
   keywords: string[];
   region: string;
@@ -194,22 +278,22 @@ const GEO_ANCHORS: GeoAnchor[] = [
   { keywords: ['SURABAYA', 'TEGALSARI', 'EMBONG MALANG'], region: 'Surabaya (Ekspedisi)', lat: -7.2625, lng: 112.7395 },
   { keywords: ['TASIKMALAYA', 'BUNGUR SARI'], region: 'Tasikmalaya', lat: -7.3196, lng: 108.2029 },
   { keywords: ['CIANJUR'], region: 'Cianjur', lat: -6.8204, lng: 107.1425 },
-  { keywords: ['JONGGOL', 'CITRA INDAH'], region: 'Bogor · Jonggol', lat: -6.4628, lng: 107.0439 },
+  { keywords: ['PAJAJARAN', 'SUKASARI', 'BOGOR', 'JONGGOL', 'CITRA INDAH'], region: 'Bogor · Jabar', lat: -6.5628, lng: 106.8439 },
   { keywords: ['CIPUTAT', 'CIRENDEU'], region: 'Tangsel · Ciputat', lat: -6.3105, lng: 106.7621 },
-  { keywords: ['ALAM SUTERA', 'ALSUT'], region: 'Tangerang · Alsut', lat: -6.2238, lng: 106.6524 },
-  { keywords: ['LABUAN', 'CIGONDANG', 'PANDEGLANG', 'MAJASARI', 'KARATON', 'GARDU TANJAK'], region: 'Pandeglang · Labuan', lat: -6.3082, lng: 105.8415 },
-  { keywords: ['LEBAK', 'RANGKASBITUNG', 'CILELES', 'SAJIR'], region: 'Lebak · Rangkasbitung', lat: -6.3591, lng: 106.2489 },
-  { keywords: ['ANYER', 'MEKARSARI'], region: 'Anyer', lat: -6.0719, lng: 105.9154 },
-  { keywords: ['SURALAYA', 'PULOAMPEL', 'MARGASARI'], region: 'Suralaya · Puloampel', lat: -5.8938, lng: 106.0315 },
-  { keywords: ['GEROGOL', 'GROGOL', 'KOTASARI', 'GEREM', 'BROWNSTONE'], region: 'Cilegon · Gerogol', lat: -5.9735, lng: 106.0172 },
-  { keywords: ['PURWAKARTA', 'KEBON DALEM', 'KEBONDALEM', 'GRAND CENDANA', 'METRO CILEGON', 'YASIN BEJI'], region: 'Cilegon · Purwakarta', lat: -6.0005, lng: 106.0462 },
-  { keywords: ['CITANGKIL', 'KRENCENG', 'TAMANSARI', 'KEBON SARI', 'SUTAMI'], region: 'Cilegon · Citangkil', lat: -6.0174, lng: 106.0145 },
-  { keywords: ['CIBEBER', 'PCI', 'KEDALEMAN', 'GRAND CILEGON', 'GOLDEN PARADISE', 'BENDUNGAN', 'CIWEDUS'], region: 'Cilegon · Cibeber', lat: -6.0342, lng: 106.0684 },
-  { keywords: ['JOMBANG', 'MASIGIT', 'PANGGUNGRAWI', 'SUKMAJAYA', 'BAGENDUNG', 'GRAND SUTERA'], region: 'Cilegon · Pusat', lat: -6.0155, lng: 106.0518 },
-  { keywords: ['TAMAN KRAKATAU', 'KRAMATWATU', 'SERDANG', 'WARINGIN KURUNG', 'MARGATANI'], region: 'Kramatwatu · Serdang', lat: -6.0548, lng: 106.1124 },
-  { keywords: ['PONTANG', 'CIRUAS', 'PELAWAD', 'PELAWAT'], region: 'Serang Timur · Ciruas', lat: -6.1035, lng: 106.2385 },
-  { keywords: ['CIPOCOK', 'BANJAR AGUNG', 'BANJARSARI', 'PRIME POINT', 'KARUNDANG', 'CITRA GADING', 'TAKTAKAN', 'SEPANG', 'PANGGUNGJATI'], region: 'Serang · Cipocok / Taktakan', lat: -6.1432, lng: 106.1618 },
-  { keywords: ['SERANG', 'LOPANG', 'UNYUR', 'CIPARE', 'CIMUNCANG', 'LONTAR', 'KARANGANTU', 'BANTEN LESTARI', 'CITRA GARDEN BMW', 'TAMBAK'], region: 'Kota Serang', lat: -6.1149, lng: 106.1503 },
+  { keywords: ['ALAM SUTERA', 'ALSUT', 'BSD', 'KARAWACI', 'KELAPADUA', 'TANGERANG'], region: 'Tangerang Raya', lat: -6.2238, lng: 106.6424 },
+  { keywords: ['LABUAN', 'CIGONDANG', 'PANDEGLANG', 'MAJASARI', 'KARATON', 'GARDU TANJAK', 'MENES', 'SARUNI'], region: 'Pandeglang · Labuan', lat: -6.3082, lng: 105.8415 },
+  { keywords: ['LEBAK', 'RANGKASBITUNG', 'CILELES', 'SAJIR', 'WARUNGGUNUNG'], region: 'Lebak · Rangkasbitung', lat: -6.3591, lng: 106.2489 },
+  { keywords: ['ANYER', 'MEKARSARI', 'CIKONENG'], region: 'Anyer', lat: -6.0719, lng: 105.9154 },
+  { keywords: ['SURALAYA', 'PULOAMPEL', 'MARGASARI', 'BOJONEGARA', 'MANGKUNEGARA'], region: 'Suralaya · Bojonegara', lat: -5.9238, lng: 106.0515 },
+  { keywords: ['GEROGOL', 'GROGOL', 'KOTASARI', 'GEREM', 'BROWNSTONE', 'PULOMERA', 'TAMAN SARI'], region: 'Cilegon · Gerogol', lat: -5.9735, lng: 106.0172 },
+  { keywords: ['PURWAKARTA', 'PURWAARTA', 'PURAKARTA', 'KEBON DALEM', 'KEBONDALEM', 'KOTABUMI', 'GRAND CENDANA', 'METRO CILEGON', 'YASIN BEJI', 'KHYSIN BJI'], region: 'Cilegon · Purwakarta', lat: -6.0005, lng: 106.0462 },
+  { keywords: ['CITANGKIL', 'KRENCENG', 'TAMANSARI', 'KEBON SARI', 'SUTAMI', 'SUTANI'], region: 'Cilegon · Citangkil', lat: -6.0174, lng: 106.0145 },
+  { keywords: ['CIBEBER', 'CIBEBE', 'PCI', 'KEDALEMAN', 'GRAND CILEGON', 'GOLDEN PARADISE', 'BENDUNGAN', 'CIWEDUS', 'BUMI HARAPAN SEJAHTERA'], region: 'Cilegon · Cibeber', lat: -6.0342, lng: 106.0684 },
+  { keywords: ['JOMBANG', 'MASIGIT', 'PANGGUNGRAWI', 'SUKMAJAYA', 'BAGENDUNG', 'GRAND SUTERA', 'INFORMA CILEGON'], region: 'Cilegon · Pusat', lat: -6.0155, lng: 106.0518 },
+  { keywords: ['TAMAN KRAKATAU', 'KRAMATWATU', 'SERDANG', 'WARINGIN KURUNG', 'WARINGINKURUNG', 'MARGATANI', 'VILA PERMATA', 'VILLA PERMATA', 'CITRA GARDEN BMW'], region: 'Kramatwatu · Kab. Serang', lat: -6.0548, lng: 106.1124 },
+  { keywords: ['PONTANG', 'CIRUAS', 'PELAWAD', 'PELAWAT', 'PABUARAN', 'PAMARAYAN'], region: 'Kab. Serang · Ciruas', lat: -6.1035, lng: 106.2385 },
+  { keywords: ['CIPOCOK', 'CIPOCO', 'BANJAR AGUNG', 'BANJARSARI', 'PRIME POINT', 'KARUNDANG', 'CITRA GADING', 'TAKTAKAN', 'SEPANG', 'PANGGUNGJATI', 'PALIMA', 'KP3B'], region: 'Kota Serang · Cipocok', lat: -6.1432, lng: 106.1618 },
+  { keywords: ['SERANG', 'LOPANG', 'UNYUR', 'CIPARE', 'CIMUNCANG', 'LONTAR', 'KARANGANTU', 'KASEMEN', 'BANTEN LESTARI', 'TAMBAK', 'KIARA'], region: 'Kota Serang', lat: -6.1149, lng: 106.1503 },
 ];
 
 function hashSeed(input: string): number {
@@ -369,6 +453,7 @@ export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
       health,
       fleetType,
       region: geo.region,
+      cityCategory: classifyAddressCity(address, customerName),
       lat: geo.lat,
       lng: geo.lng,
       distanceKm: geo.distanceKm,
@@ -481,3 +566,74 @@ export function computeDashboardStats(
     dailyVolume,
   };
 }
+
+export function computeCityContributions(
+  orders: DeliveryOrder[]
+): CityContributionPoint[] {
+  const totalScope = Math.max(1, orders.length);
+  const buckets = new Map<
+    CityCategory,
+    {
+      totalDo: number;
+      totalKoli: number;
+      deliveredDo: number;
+      activeDo: number;
+      distanceSum: number;
+      areaCounts: Map<string, number>;
+    }
+  >();
+
+  for (const city of CITY_CATEGORIES) {
+    buckets.set(city, {
+      totalDo: 0,
+      totalKoli: 0,
+      deliveredDo: 0,
+      activeDo: 0,
+      distanceSum: 0,
+      areaCounts: new Map(),
+    });
+  }
+
+  for (const o of orders) {
+    const city = o.cityCategory ?? classifyAddressCity(o.address, o.customerName);
+    const bucket = buckets.get(city)!;
+    bucket.totalDo += 1;
+    bucket.totalKoli += o.koli;
+    bucket.distanceSum += o.distanceKm;
+    if (o.stage === 'diterima') {
+      bucket.deliveredDo += 1;
+    } else {
+      bucket.activeDo += 1;
+    }
+    bucket.areaCounts.set(o.region, (bucket.areaCounts.get(o.region) ?? 0) + 1);
+  }
+
+  const points: CityContributionPoint[] = [];
+  for (const [city, bucket] of buckets.entries()) {
+    const topAreas = [...bucket.areaCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name]) => name);
+
+    points.push({
+      city,
+      totalDo: bucket.totalDo,
+      totalKoli: bucket.totalKoli,
+      deliveredDo: bucket.deliveredDo,
+      activeDo: bucket.activeDo,
+      percentage:
+        orders.length > 0 ? Number(((bucket.totalDo / totalScope) * 100).toFixed(1)) : 0,
+      avgDistanceKm:
+        bucket.totalDo > 0
+          ? Number((bucket.distanceSum / bucket.totalDo).toFixed(1))
+          : 0,
+      topAreas,
+    });
+  }
+
+  return points.sort((a, b) => {
+    if (b.totalDo !== a.totalDo) return b.totalDo - a.totalDo;
+    return b.totalKoli - a.totalKoli;
+  });
+}
+

@@ -5,6 +5,8 @@ import path from 'node:path';
 import {
   buildWaMeUrl,
   buildWhatsAppMessage,
+  classifyAddressCity,
+  computeCityContributions,
   computeDashboardStats,
   geocodeAddressBanten,
   getNextStage,
@@ -63,6 +65,45 @@ test('parseLogbookCsv parses bundled Google Sheet seed into 126 valid DO records
   assert.ok(stats.totalKoli > 126);
   assert.equal(stats.dailyVolume.length, 31);
   assert.ok(stats.completionRate > 0 && stats.completionRate <= 100);
+
+  const citySummary = computeCityContributions(orders);
+  assert.equal(citySummary.length, 7);
+  assert.equal(
+    citySummary.reduce((acc, c) => acc + c.totalDo, 0),
+    126
+  );
+  assert.ok(citySummary[0].totalDo >= citySummary[1].totalDo);
+});
+
+test('classifyAddressCity classifies Banten cities and outside Banten accurately', () => {
+  assert.equal(
+    classifyAddressCity('PCI BLOK B21 NO.08 KEL.KEDALEMAN KEC.CIBEBER, KOTA.CILEGON'),
+    'Kota Cilegon'
+  );
+  assert.equal(
+    classifyAddressCity('PERUM TAMAN MUTIARA INDAH 1 KEL KALIGANDU, KEC SERANG KOTA SERANG'),
+    'Kota Serang'
+  );
+  assert.equal(
+    classifyAddressCity('TAMAN KRAKATAU ZONA RIVERSIDE M8 NO 04 KEL MARGATANI KEC KRAMATWATU'),
+    'Kab. Serang'
+  );
+  assert.equal(
+    classifyAddressCity('ADE BRATA KP. LAMPE 02/06, CIGONDANG, LABUAN, PANDEGLANG, BANTEN'),
+    'Kab. Pandeglang'
+  );
+  assert.equal(
+    classifyAddressCity('BTN ROYAL GARDEN BLOK E NO27 KEC RANGKASBITUNG KAB LEBAK'),
+    'Kab. Lebak'
+  );
+  assert.equal(
+    classifyAddressCity('JL BSD RAYA UTAMA, LENGKONG KULON, PANGADEGAN , TANGERANG'),
+    'Kota Tangerang'
+  );
+  assert.equal(
+    classifyAddressCity('JL. IR. H. JUANDA NO 82, KEC. BUNGUR SARI, KAB. TASIKMALAYA'),
+    'Luar Banten'
+  );
 });
 
 test('geocodeAddressBanten locates Cilegon and Serang addresses near Banten', () => {
@@ -91,6 +132,7 @@ test('WhatsApp message and phone normalization produce valid wa.me links', () =>
     health: 'normal' as const,
     fleetType: 'Armada Store' as const,
     region: 'Cilegon',
+    cityCategory: 'Kota Cilegon' as const,
     lat: -6.02,
     lng: 106.05,
     distanceKm: 3.4,

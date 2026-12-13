@@ -52,7 +52,20 @@ export default function App() {
       : 'world3d'
   );
   const [activeScene, setActiveScene] = useState<Scene3DId>(1);
-  const [dashboardTab, setDashboardTab] = useState<DashboardTab>('overview');
+  const [dashboardTab, setDashboardTab] = useState<DashboardTab>(() => {
+    const t = initialQuery.get('tab');
+    if (
+      t === 'overview' ||
+      t === 'map' ||
+      t === 'logbook' ||
+      t === 'recap' ||
+      t === 'whatsapp' ||
+      t === 'team'
+    ) {
+      return t;
+    }
+    return 'overview';
+  });
 
   const [orders, setOrders] = useState<DeliveryOrder[]>(INITIAL_ORDERS);
   const [accounts, setAccounts] = useState<Array<{ name: string; role: string }>>(
@@ -305,6 +318,7 @@ export default function App() {
       onCreateOrder={handleCreateOrder}
       onUpdateRules={handleUpdateRules}
       onBackTo3D={() => setViewMode('world3d')}
+      onNotify={showToast}
       toastMessage={toastMessage}
     />
   );

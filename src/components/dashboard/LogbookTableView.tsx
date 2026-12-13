@@ -2,16 +2,20 @@ import { useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  FileSpreadsheet,
+  FileText,
   MapPin,
   MessageCircle,
   Plus,
   X,
 } from 'lucide-react';
 import type { DOStage, DeliveryOrder } from '../../types/delivery';
+import { exportRecapToPdf, exportRecapToXls } from '../../utils/exportReport';
 import {
   STAGE_LABELS,
   STAGE_ORDER,
   STAGE_SHORT_LABELS,
+  computeCityContributions,
   getNextStage,
 } from '../../utils/sheetParser';
 
@@ -36,6 +40,7 @@ interface LogbookTableViewProps {
     phone: string;
     stage: DOStage;
   }) => Promise<void>;
+  onNotifyExport?: (msg: string) => void;
 }
 
 const STAGE_TEXT_COLORS: Record<DOStage, string> = {
@@ -55,6 +60,7 @@ export function LogbookTableView({
   onAdvanceStage,
   onSendWhatsApp,
   onCreateOrder,
+  onNotifyExport,
 }: LogbookTableViewProps) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -142,6 +148,38 @@ export function LogbookTableView({
 
           <button
             type="button"
+            onClick={() => {
+              const fname = exportRecapToXls(
+                orders,
+                computeCityContributions(orders),
+                selectedDay ? `Tgl-${String(selectedDay).padStart(2, '0')}-Des` : 'Semua'
+              );
+              onNotifyExport?.(`File Excel ${fname} berhasil diunduh.`);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>XLS</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const fname = exportRecapToPdf(
+                orders,
+                computeCityContributions(orders),
+                selectedDay ? `Tgl-${String(selectedDay).padStart(2, '0')}-Des` : 'Semua'
+              );
+              onNotifyExport?.(`File PDF ${fname} berhasil diunduh.`);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/15 text-slate-100 border border-white/15 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>PDF</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowAddModal(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
           >
@@ -187,9 +225,14 @@ export function LogbookTableView({
                       </p>
                     </td>
                     <td className="py-2.5 px-2.5 align-top max-w-[230px]">
-                      <p className="font-medium text-slate-100 truncate">
-                        {order.customerName}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-medium text-slate-100 truncate">
+                          {order.customerName}
+                        </p>
+                        <span className="text-[10px] font-mono text-sky-300 shrink-0">
+                          {order.cityCategory}
+                        </span>
+                      </div>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">
                         {order.address}
                       </p>
