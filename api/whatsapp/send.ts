@@ -5,8 +5,8 @@ import {
   type ApiResponse,
   applyOverlay,
   dispatchWebhookIfConfigured,
+  fetchLiveSheetSnapshot,
   loadOverlay,
-  loadSeed,
   readJsonBody,
   saveOverlay,
 } from '../_runtime';
@@ -23,9 +23,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     customMessage?: string;
   }>(req);
 
-  const seed = loadSeed();
+  const live = await fetchLiveSheetSnapshot({ cacheMs: 15_000 });
   const overlay = loadOverlay();
-  const order = applyOverlay(seed.orders, overlay).find((o) => o.id === doId);
+  const order = applyOverlay(live.orders, overlay).find((o) => o.id === doId);
   if (!order) {
     res.status(404).json({ error: 'DO tidak ditemukan' });
     return;

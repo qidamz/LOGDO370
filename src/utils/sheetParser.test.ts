@@ -22,6 +22,7 @@ import {
   normalizeDoStatus,
   normalizeIndonesianPhone,
   parseCsvRows,
+  parseHtmlViewSheetTabs,
   parseLogbookCsv,
   parseLogbookRowsWithMeta,
   parseSheetTabDate,
@@ -295,5 +296,71 @@ test('parseWaOutboxRows parses WA OUTBOX history rows accurately', () => {
   assert.equal(outbox[0].status, 'antrean');
   assert.equal(outbox[1].status, 'terkirim');
 });
+
+test('parseHtmlViewSheetTabs and real 10-col HARI/PENGIRIMAN/KETERANGAN sheet parsing work cleanly', () => {
+  const sampleHtml = `
+    <script>
+      items.push({name: "USER_AKUN", gid: "1904110207"});
+      items.push({name: "WA_OUTBOX_LOG", gid: "666946169"});
+      items.push({name: "16.12.26", gid: "123456"});
+      items.push({name: "22.12.26", gid: "789012"});
+    </script>
+  `;
+  const tabs = parseHtmlViewSheetTabs(sampleHtml);
+  assert.equal(tabs.length, 4);
+  assert.equal(isWaOutboxTab('WA_OUTBOX_LOG'), true);
+  assert.equal(tabs[2].title, '16.12.26');
+
+  const liveRows = [
+    [
+      'NO',
+      'NO DO',
+      'NO RECEIPT',
+      'NAMA CUSTOMER',
+      'ALAMAT CUSTOMER',
+      'KOLI',
+      'HARI',
+      'PENGIRIMAN',
+      'NO RT',
+      'KETERANGAN',
+    ],
+    [
+      '1',
+      'F2.WG.000288',
+      'UF2.1.20261216.1',
+      'IBU RIZKA ARMAN',
+      'TAMAN KRAKATAU KRAMATWATU SERANG',
+      '2',
+      'RABU',
+      '16.12.26',
+      'RT28554604',
+      'Siap Kirim',
+    ],
+    [
+      '',
+      'UF2.36.20250712.1',
+      '',
+      'AMMELIA FOOTER NOTE',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+    ],
+  ];
+
+  const { orders } = parseLogbookRowsWithMeta(liveRows, '2026-12-16', {
+    tabTitle: '16.12.26',
+    gid: '123456',
+  });
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].smtName, 'Tim Store Cilegon');
+  assert.equal(orders[0].deliveryDate, '2026-12-16');
+  assert.equal(orders[0].sheetTabTitle, '16.12.26');
+  assert.equal(orders[0].stage, 'siap_kirim');
+  assert.ok(orders[0].id.includes('161226'));
+});
+
 
 

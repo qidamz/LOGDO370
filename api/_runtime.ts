@@ -6,6 +6,7 @@ import type {
   DOStage,
   DeliveryOrder,
   OperatorAccount,
+  SheetTabInfo,
   WhatsAppNotification,
   WhatsAppRules,
 } from '../src/types/delivery';
@@ -14,11 +15,23 @@ import {
   SHEET_ID,
   USER_AKUN_GID,
   buildGoogleSheetCsvUrl,
+  buildGoogleSheetHtmlViewUrl,
   buildWaMeUrl,
   buildWhatsAppMessage,
+  isExcludedMetaSheet,
+  isUserAccountTab,
+  isWaOutboxTab,
+  parseCsvRows,
+  parseHtmlViewSheetTabs,
   parseLogbookCsv,
+  parseSheetTabDate,
   parseUserAccounts,
+  parseWaOutboxRows,
 } from '../src/utils/sheetParser';
+import {
+  getOperationalDateTabs,
+  selectPreferredLogbookTab,
+} from '../src/services/googleSheetsApi';
 
 export { SHEET_ID, LOGBOOK_GID, USER_AKUN_GID };
 
@@ -54,6 +67,19 @@ export interface PersistedOverlay {
   rules: WhatsAppRules;
 }
 
+export interface LiveSheetSnapshot {
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  tabs: SheetTabInfo[];
+  activeTabTitle: string;
+  orders: DeliveryOrder[];
+  accounts: OperatorAccount[];
+  outboxNotifications: WhatsAppNotification[];
+  syncSource: 'google-sheets-live' | 'sheet-snapshot';
+  lastSyncedAt: string;
+  warning?: string;
+}
+
 export const DEFAULT_RULES: WhatsAppRules = {
   onPersiapan: true,
   onSiapKirim: true,
@@ -64,63 +90,209 @@ export const DEFAULT_RULES: WhatsAppRules = {
   autoOpenWa: false,
 };
 
-const STATE_FILE = path.join('/tmp', 'cilegon_do_monitor_state.json');
+const LOCAL_DATA_DIR = path.resolve(process.cwd(), '.data');
+const STATE_FILE = fs.existsSync(LOCAL_DATA_DIR) || process.env.NODE_ENV !== 'production'
+  ? path.join(LOCAL_DATA_DIR, 'monitor_state.json')
+  : path.join('/tmp', 'cilegon_do_monitor_state.json');
+
+let cachedSnapshot: { data: LiveSheetSnapshot; fetchedAt: number } | null = null;
+let inflightSnapshot: Promise<LiveSheetSnapshot> | null = null;
 
 export function loadSeed(): { orders: DeliveryOrder[]; accounts: OperatorAccount[] } {
   return {
-    orders: parseLogbookCsv(seedData.logbookCsv),
+    orders: parseLogbookCsv(seedData.logbookCsv, '2026-12-01', {
+      tabTitle: '01.12.26',
+      gid: LOGBOOK_GID,
+    }),
     accounts: parseUserAccounts(seedData.usersCsv),
   };
 }
 
-export async function fetchLiveSheetSnapshot(): Promise<{
-  orders: DeliveryOrder[];
-  accounts: OperatorAccount[];
-  syncSource: 'google-sheets-live' | 'sheet-snapshot';
-  lastSyncedAt: string;
-  warning?: string;
-}> {
-  const seed = loadSeed();
-  const bust = Date.now();
+async function fetchTextWithTimeout(url: string, timeoutMs = 6500): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
-    const [logbookRes, usersRes] = await Promise.all([
-      fetch(buildGoogleSheetCsvUrl(LOGBOOK_GID, bust), {
-        cache: 'no-store',
-        signal: controller.signal,
-      }),
-      fetch(buildGoogleSheetCsvUrl(USER_AKUN_GID, bust), {
-        cache: 'no-store',
-        signal: controller.signal,
-      }),
-    ]);
-    clearTimeout(timer);
-
-    if (!logbookRes.ok) {
-      throw new Error(`Sheet HTTP ${logbookRes.status}`);
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Sheet HTTP ${res.status}`);
     }
-
-    const parsedOrders = parseLogbookCsv(await logbookRes.text());
-    const parsedAccounts = usersRes.ok
-      ? parseUserAccounts(await usersRes.text())
-      : seed.accounts;
-
-    return {
-      orders: parsedOrders.length > 0 ? parsedOrders : seed.orders,
-      accounts: parsedAccounts.length > 0 ? parsedAccounts : seed.accounts,
-      syncSource: 'google-sheets-live',
-      lastSyncedAt: new Date().toISOString(),
-    };
-  } catch (err) {
-    return {
-      orders: seed.orders,
-      accounts: seed.accounts,
-      syncSource: 'sheet-snapshot',
-      lastSyncedAt: new Date().toISOString(),
-      warning: err instanceof Error ? err.message : 'Sync fallback to snapshot',
-    };
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+export async function fetchLiveSheetSnapshot(options?: {
+  spreadsheetId?: string;
+  preferredTab?: string | null;
+  cacheMs?: number;
+}): Promise<LiveSheetSnapshot> {
+  const spreadsheetId = options?.spreadsheetId || SHEET_ID;
+  const cacheMs = options?.cacheMs ?? 8000;
+  const now = Date.now();
+
+  if (
+    cacheMs > 0 &&
+    cachedSnapshot &&
+    cachedSnapshot.data.spreadsheetId === spreadsheetId &&
+    now - cachedSnapshot.fetchedAt < cacheMs
+  ) {
+    if (
+      options?.preferredTab &&
+      cachedSnapshot.data.tabs.some((t) => t.title === options.preferredTab)
+    ) {
+      return {
+        ...cachedSnapshot.data,
+        activeTabTitle: options.preferredTab,
+      };
+    }
+    return cachedSnapshot.data;
+  }
+
+  if (inflightSnapshot && cacheMs > 0) {
+    return inflightSnapshot;
+  }
+
+  const run = async (): Promise<LiveSheetSnapshot> => {
+    const seed = loadSeed();
+    const bust = Date.now();
+    try {
+      const html = await fetchTextWithTimeout(
+        buildGoogleSheetHtmlViewUrl(spreadsheetId, bust),
+        7000
+      );
+      const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+      const spreadsheetTitle = titleMatch?.[1]
+        ? titleMatch[1].replace(/\s*-\s*Google Sheets\s*$/i, '').trim()
+        : 'Logbook Delivery Order Informa Cilegon';
+
+      const discoveredTabs = parseHtmlViewSheetTabs(html);
+      const userTab = discoveredTabs.find((t) => isUserAccountTab(t.title));
+      const outboxTab = discoveredTabs.find((t) => isWaOutboxTab(t.title));
+      const dateTabItems = getOperationalDateTabs(discoveredTabs);
+      const operationalTabs: SheetTabInfo[] =
+        dateTabItems.length > 0
+          ? dateTabItems.map((d) => d.tab)
+          : discoveredTabs.filter((t) => !isExcludedMetaSheet(t.title));
+
+      // Fetch USER_AKUN + WA_OUTBOX_LOG + operational date tabs in fast batches
+      const [usersResult, outboxResult] = await Promise.allSettled([
+        fetchTextWithTimeout(
+          buildGoogleSheetCsvUrl(
+            String(userTab?.sheetId ?? USER_AKUN_GID),
+            bust,
+            spreadsheetId
+          ),
+          5500
+        ),
+        outboxTab
+          ? fetchTextWithTimeout(
+              buildGoogleSheetCsvUrl(
+                String(outboxTab.sheetId),
+                bust,
+                spreadsheetId
+              ),
+              5500
+            )
+          : Promise.resolve(''),
+      ]);
+
+      const parsedAccounts =
+        usersResult.status === 'fulfilled'
+          ? parseUserAccounts(usersResult.value)
+          : seed.accounts;
+      const outboxNotifications =
+        outboxResult.status === 'fulfilled' && outboxResult.value.trim()
+          ? parseWaOutboxRows(parseCsvRows(outboxResult.value))
+          : [];
+
+      const tabsToFetch =
+        operationalTabs.length > 0
+          ? operationalTabs
+          : [{ sheetId: Number.parseInt(LOGBOOK_GID, 10), title: 'LOGBOOK_DATA' }];
+
+      const allOrders: DeliveryOrder[] = [];
+      const nonEmptyTabTitles = new Set<string>();
+
+      for (let i = 0; i < tabsToFetch.length; i += 12) {
+        const batch = tabsToFetch.slice(i, i + 12);
+        const batchResults = await Promise.allSettled(
+          batch.map(async (tab) => {
+            const csv = await fetchTextWithTimeout(
+              buildGoogleSheetCsvUrl(String(tab.sheetId), bust, spreadsheetId),
+              6500
+            );
+            const period = parseSheetTabDate(tab.title);
+            const orders = parseLogbookCsv(
+              csv,
+              period?.isoDate ?? '2026-12-01',
+              {
+                tabTitle: tab.title,
+                gid: String(tab.sheetId),
+              }
+            );
+            return { tab, orders };
+          })
+        );
+
+        for (const res of batchResults) {
+          if (res.status === 'fulfilled' && res.value.orders.length > 0) {
+            nonEmptyTabTitles.add(res.value.tab.title);
+            allOrders.push(...res.value.orders);
+          }
+        }
+      }
+
+      const preferred =
+        selectPreferredLogbookTab(
+          tabsToFetch.filter((t) => nonEmptyTabTitles.has(t.title)),
+          options?.preferredTab ?? null
+        ) ??
+        selectPreferredLogbookTab(tabsToFetch, options?.preferredTab ?? null);
+
+      const snapshot: LiveSheetSnapshot = {
+        spreadsheetId,
+        spreadsheetTitle,
+        tabs: operationalTabs,
+        activeTabTitle: preferred?.title ?? operationalTabs[0]?.title ?? '01.12.26',
+        orders: allOrders.length > 0 ? allOrders : seed.orders,
+        accounts: parsedAccounts.length > 0 ? parsedAccounts : seed.accounts,
+        outboxNotifications,
+        syncSource: allOrders.length > 0 ? 'google-sheets-live' : 'sheet-snapshot',
+        lastSyncedAt: new Date().toISOString(),
+      };
+
+      cachedSnapshot = { data: snapshot, fetchedAt: Date.now() };
+      return snapshot;
+    } catch (err) {
+      if (cachedSnapshot) {
+        return {
+          ...cachedSnapshot.data,
+          warning: err instanceof Error ? err.message : 'Menggunakan cache live sheet terakhir',
+        };
+      }
+      return {
+        spreadsheetId,
+        spreadsheetTitle: 'Logbook Delivery Order Informa Cilegon',
+        tabs: [{ sheetId: Number.parseInt(LOGBOOK_GID, 10), title: '01.12.26' }],
+        activeTabTitle: '01.12.26',
+        orders: seed.orders,
+        accounts: seed.accounts,
+        outboxNotifications: [],
+        syncSource: 'sheet-snapshot',
+        lastSyncedAt: new Date().toISOString(),
+        warning: err instanceof Error ? err.message : 'Sync fallback to snapshot',
+      };
+    } finally {
+      inflightSnapshot = null;
+    }
+  };
+
+  inflightSnapshot = run();
+  return inflightSnapshot;
 }
 
 export function loadOverlay(): PersistedOverlay {
@@ -149,6 +321,7 @@ export function loadOverlay(): PersistedOverlay {
 
 export function saveOverlay(overlay: PersistedOverlay): void {
   try {
+    fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
     fs.writeFileSync(STATE_FILE, JSON.stringify(overlay));
   } catch {
     // Ignore on read-only runtime

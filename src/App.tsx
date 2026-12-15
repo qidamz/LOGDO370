@@ -4,67 +4,56 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import {
-  AuthLoadingScreen,
-  GoogleConnectScreen,
-} from './components/auth/GoogleConnectScreen';
+import { StoreLoginScreen } from './components/auth/StoreLoginScreen';
+import { ClientTrackerView } from './components/client/ClientTrackerView';
 import {
   DashboardOS,
   type DashboardTab,
 } from './components/dashboard/DashboardOS';
-import { DriveSpreadsheetModal } from './components/dashboard/DriveSpreadsheetModal';
 import {
   SheetActionModal,
   type PendingSheetMutation,
 } from './components/dashboard/SheetActionModal';
 import { LogisticsWorld3D } from './components/three/LogisticsWorld3D';
-import {
-  clearAccessToken,
-  getAccessToken,
-  initGoogleAuth,
-  logoutGoogle,
-  signInWithGoogle,
-} from './services/googleAuth';
-import {
-  GoogleApiError,
-  appendSheetRow,
-  createNewLogbookSpreadsheet,
-  fetchSheetValues,
-  fetchSpreadsheetMeta,
-  getOperationalDateTabs,
-  listDriveSpreadsheets,
-  selectPreferredLogbookTab,
-  updateSheetCellRange,
-} from './services/googleSheetsApi';
 import type {
   DOStage,
   DeliveryOrder,
-  DriveSpreadsheetItem,
   Scene3DId,
-  SpreadsheetMeta,
+  SheetTabInfo,
+  UserRole,
   WhatsAppNotification,
   WhatsAppRules,
 } from './types/delivery';
 import {
   SHEET_ID,
   STAGE_LABELS,
-  type SheetColumnLayout,
-  buildAppendRowValues,
-  buildWaMeUrl,
-  buildWhatsAppMessage,
   computeDashboardStats,
   computeOrdersSignature,
-  isExcludedMetaSheet,
-  isUserAccountTab,
-  isWaOutboxTab,
-  parseLogbookRowsWithMeta,
   parseSheetTabDate,
-  parseUserAccountRows,
-  parseWaOutboxRows,
   resolveActiveSheetPeriod,
 } from './utils/sheetParser';
+
+const SESSION_STORAGE_KEY = 'cilegon_do_session_v1';
+
+interface AuthSession {
+  role: UserRole;
+  operatorName: string;
+}
+
+interface BootstrapApiPayload {
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  tabs: SheetTabInfo[];
+  activeTabTitle: string;
+  orders: DeliveryOrder[];
+  accounts: Array<{ name: string; role: string }>;
+  notifications: WhatsAppNotification[];
+  rules: WhatsAppRules;
+  lastSyncedAt: string;
+  syncSource: 'google-sheets-live' | 'sheet-snapshot';
+  warning?: string;
+}
 
 const DEFAULT_RULES: WhatsAppRules = {
   onPersiapan: true,
@@ -76,35 +65,53 @@ const DEFAULT_RULES: WhatsAppRules = {
   autoOpenWa: false,
 };
 
+function readInitialSession(query: URLSearchParams): AuthSession | null {
+  if (query.get('autostart') === '1') {
+    return { role: 'operator', operatorName: 'Operator Store' };
+  }
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthSession>;
+    if (
+      (parsed.role === 'operator' || parsed.role === 'client') &&
+      typeof parsed.operatorName === 'string' &&
+      parsed.operatorName.trim().length > 0
+    ) {
+      return { role: parsed.role, operatorName: parsed.operatorName };
+    }
+  } catch {
+    // Ignore storage parse failure
+  }
+  return null;
+}
+
 export default function App() {
   const initialQuery = useMemo(
     () => new URLSearchParams(window.location.search),
     []
   );
 
-  // Google Workspace OAuth Gate State
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [needsAuth, setNeedsAuth] = useState(true);
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  // Role-Based Store Auth Session (auto-connects Google Sheets in background without OAuth popups)
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
+    readInitialSession(initialQuery)
+  );
 
-  // Active Google Spreadsheet & Drive State
-  const [activeSpreadsheetId, setActiveSpreadsheetId] =
-    useState<string>(SHEET_ID);
-  const [activeMeta, setActiveMeta] = useState<SpreadsheetMeta | null>(null);
+  // Active Google Spreadsheet & Multi-Tab State
+  const [activeSpreadsheetTitle, setActiveSpreadsheetTitle] = useState<string>(
+    'Logbook Delivery Order Informa Cilegon'
+  );
+  const [operationalTabs, setOperationalTabs] = useState<SheetTabInfo[]>([]);
   const [activeTabTitle, setActiveTabTitle] = useState<string>('');
-  const [sheetLayout, setSheetLayout] = useState<SheetColumnLayout | null>(null);
-  const [loadingSheet, setLoadingSheet] = useState(false);
+  const [dataScope, setDataScope] = useState<'all' | 'tab'>('all');
+  const [loadingSheet, setLoadingSheet] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncSource, setSyncSource] = useState<
+    'google-sheets-live' | 'sheet-snapshot'
+  >('google-sheets-live');
   const [sheetError, setSheetError] = useState<string | null>(null);
 
-  // Drive Picker Modal State
-  const [driveModalOpen, setDriveModalOpen] = useState(false);
-  const [driveFiles, setDriveFiles] = useState<DriveSpreadsheetItem[]>([]);
-  const [loadingDriveFiles, setLoadingDriveFiles] = useState(false);
-  const [driveFilesError, setDriveFilesError] = useState<string | null>(null);
-
-  // Mandatory Confirmation Dialog for Mutating Workspace Calls
+  // Mutation Confirmation Dialog
   const [pendingMutation, setPendingMutation] =
     useState<PendingSheetMutation | null>(null);
   const [mutationBusy, setMutationBusy] = useState(false);
@@ -132,12 +139,14 @@ export default function App() {
     return 'overview';
   });
 
-  // Live Google Sheets Workspace Data (starts empty — never seeded when signed out)
-  const [orders, setOrders] = useState<DeliveryOrder[]>([]);
+  // Live Multi-Tab Google Sheets Data
+  const [allOrders, setAllOrders] = useState<DeliveryOrder[]>([]);
   const [accounts, setAccounts] = useState<Array<{ name: string; role: string }>>(
     []
   );
-  const [activeOperator, setActiveOperator] = useState<string>('Operator Store');
+  const [activeOperator, setActiveOperator] = useState<string>(
+    () => authSession?.operatorName || 'Operator Store'
+  );
   const [notifications, setNotifications] = useState<WhatsAppNotification[]>(
     []
   );
@@ -147,7 +156,6 @@ export default function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(
     new Date().toISOString()
   );
-  const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
@@ -166,256 +174,101 @@ export default function App() {
     }, 3400);
   }, []);
 
-  const handleWorkspaceApiError = useCallback((err: unknown): string => {
-    if (err instanceof GoogleApiError && err.status === 401) {
-      clearAccessToken();
-      setNeedsAuth(true);
-      setAuthNotice(
-        'Sesi Google berakhir atau akses perlu otorisasi ulang. Silakan Sign in with Google kembali.'
+  const applyServerSnapshot = useCallback(
+    (payload: BootstrapApiPayload, options?: { silent?: boolean }) => {
+      const nextSig = computeOrdersSignature(payload.orders);
+      const changed =
+        orderSignatureRef.current.length > 0 &&
+        nextSig !== orderSignatureRef.current;
+      orderSignatureRef.current = nextSig;
+
+      setActiveSpreadsheetTitle(
+        payload.spreadsheetTitle || 'Logbook Delivery Order Informa Cilegon'
       );
-      return 'Otorisasi Google berakhir (401).';
+      setOperationalTabs(payload.tabs ?? []);
+      setActiveTabTitle((prev) =>
+        prev && payload.tabs.some((t) => t.title === prev)
+          ? prev
+          : payload.activeTabTitle || payload.tabs[0]?.title || ''
+      );
+      setAllOrders(payload.orders ?? []);
+      setAccounts(payload.accounts ?? []);
+      setNotifications(payload.notifications ?? []);
+      if (payload.rules) setRules(payload.rules);
+      setSyncSource(payload.syncSource ?? 'google-sheets-live');
+      setLastSyncedAt(payload.lastSyncedAt || new Date().toISOString());
+      setSheetError(payload.warning ?? null);
+
+      setSelectedOrderId((prev) =>
+        prev && payload.orders.some((o) => o.id === prev)
+          ? prev
+          : (payload.orders[0]?.id ?? null)
+      );
+
+      if (options?.silent && changed) {
+        showToast(
+          `Database Google Sheets diperbarui (${payload.orders.length} DO).`
+        );
+      }
+    },
+    [showToast]
+  );
+
+  // Automatic initial connection to Google Sheets database on mount (Zero OAuth popup)
+  const bootstrapLiveDatabase = useCallback(async () => {
+    setLoadingSheet(true);
+    setSheetError(null);
+    try {
+      const res = await fetch('/api/bootstrap', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} saat menghubungkan database.`);
+      }
+      const data = (await res.json()) as BootstrapApiPayload;
+      applyServerSnapshot(data, { silent: false });
+    } catch (err) {
+      setSheetError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal terhubung otomatis ke database Google Sheets.'
+      );
+    } finally {
+      setLoadingSheet(false);
     }
-    return err instanceof Error
-      ? err.message
-      : 'Gagal terhubung ke Google Sheets API.';
-  }, []);
-
-  const loadSpreadsheet = useCallback(
-    async (
-      spreadsheetId: string,
-      preferredTabName?: string | null,
-      options?: { silent?: boolean; explicitToken?: string }
-    ) => {
-      const token = options?.explicitToken ?? (await getAccessToken());
-      if (!token) {
-        setNeedsAuth(true);
-        return;
-      }
-
-      if (!options?.silent) {
-        setLoadingSheet(true);
-      }
-      setSheetError(null);
-
-      try {
-        const meta = await fetchSpreadsheetMeta(token, spreadsheetId);
-        const chosenTab = selectPreferredLogbookTab(
-          meta.sheets,
-          preferredTabName
-        );
-        if (!chosenTab) {
-          throw new Error('Spreadsheet tidak memiliki tab sheet yang dapat dibaca.');
-        }
-
-        const tabDate = parseSheetTabDate(chosenTab.title);
-        const values = await fetchSheetValues(
-          token,
-          meta.spreadsheetId,
-          chosenTab.title
-        );
-        const parsed = parseLogbookRowsWithMeta(
-          values,
-          tabDate?.isoDate ?? '2026-12-01'
-        );
-
-        const nextSig = computeOrdersSignature(parsed.orders);
-        const changed = nextSig !== orderSignatureRef.current;
-        orderSignatureRef.current = nextSig;
-
-        setActiveSpreadsheetId(meta.spreadsheetId);
-        setActiveMeta(meta);
-        setActiveTabTitle(chosenTab.title);
-        setSheetLayout(parsed.layout);
-        setOrders(parsed.orders);
-        setSelectedOrderId((prev) =>
-          prev && parsed.orders.some((o) => o.id === prev)
-            ? prev
-            : (parsed.orders[0]?.id ?? null)
-        );
-        setLastSyncedAt(new Date().toISOString());
-
-        // Optional USER AKUN / USER_AKUN tab read if present in the spreadsheet
-        const userTab = meta.sheets.find((s) => isUserAccountTab(s.title));
-        if (userTab) {
-          try {
-            const userRows = await fetchSheetValues(
-              token,
-              meta.spreadsheetId,
-              userTab.title,
-              'A1:C50'
-            );
-            const parsedAcc = parseUserAccountRows(userRows).map((a) => ({
-              name: a.name,
-              role: a.role,
-            }));
-            if (parsedAcc.length > 0) {
-              setAccounts(parsedAcc);
-              setActiveOperator((prev) =>
-                parsedAcc.some((a) => a.name === prev) ? prev : parsedAcc[0].name
-              );
-            }
-          } catch {
-            // Optional operator tab read failure does not block DO monitoring
-          }
-        }
-
-        // Optional WA OUTBOX / WA_OUTBOX tab read if present in the spreadsheet
-        const outboxTab = meta.sheets.find((s) => isWaOutboxTab(s.title));
-        if (outboxTab) {
-          try {
-            const outboxRows = await fetchSheetValues(
-              token,
-              meta.spreadsheetId,
-              outboxTab.title,
-              'A1:G100'
-            );
-            const parsedNotifs = parseWaOutboxRows(outboxRows);
-            if (parsedNotifs.length > 0) {
-              setNotifications((prev) => {
-                const localUnsaved = prev.filter(
-                  (n) => !n.id.startsWith('outbox-')
-                );
-                return [...localUnsaved, ...parsedNotifs].slice(0, 60);
-              });
-            }
-          } catch {
-            // Optional WA outbox read failure does not block DO monitoring
-          }
-        }
-
-        if (options?.silent && changed) {
-          showToast(
-            `Google Sheets diperbarui realtime (${parsed.orders.length} DO).`
-          );
-        }
-      } catch (err) {
-        const msg = handleWorkspaceApiError(err);
-        setSheetError(msg);
-      } finally {
-        if (!options?.silent) {
-          setLoadingSheet(false);
-        }
-      }
-    },
-    [handleWorkspaceApiError, showToast]
-  );
-
-  const loadDriveFiles = useCallback(
-    async (search = '') => {
-      const token = await getAccessToken();
-      if (!token) {
-        setNeedsAuth(true);
-        return;
-      }
-      setLoadingDriveFiles(true);
-      setDriveFilesError(null);
-      try {
-        const list = await listDriveSpreadsheets(token, search);
-        setDriveFiles(list);
-      } catch (err) {
-        setDriveFilesError(handleWorkspaceApiError(err));
-      } finally {
-        setLoadingDriveFiles(false);
-      }
-    },
-    [handleWorkspaceApiError]
-  );
+  }, [applyServerSnapshot]);
 
   useEffect(() => {
-    const unsubscribe = initGoogleAuth(
-      (signedInUser, accessToken) => {
-        setGoogleUser(signedInUser);
-        setNeedsAuth(false);
-        setIsCheckingAuth(false);
-        if (signedInUser.displayName || signedInUser.email) {
-          setActiveOperator(
-            signedInUser.displayName || signedInUser.email || 'Operator Store'
-          );
-        }
-        void loadSpreadsheet(activeSpreadsheetId, activeTabTitle || null, {
-          explicitToken: accessToken,
-        });
-      },
-      () => {
-        setGoogleUser(null);
-        setOrders([]);
-        setAccounts([]);
-        setActiveMeta(null);
-        setNeedsAuth(true);
-        setIsCheckingAuth(false);
-      }
-    );
-    return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleLogin = async () => {
-    setIsLoggingIn(true);
-    setAuthNotice(null);
-    try {
-      const result = await signInWithGoogle();
-      if (result) {
-        setGoogleUser(result.user);
-        setNeedsAuth(false);
-        if (result.user.displayName || result.user.email) {
-          setActiveOperator(
-            result.user.displayName || result.user.email || 'Operator Store'
-          );
-        }
-        await loadSpreadsheet(activeSpreadsheetId, activeTabTitle || null, {
-          explicitToken: result.accessToken,
-        });
-      }
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.includes('popup')
-          ? 'Pop-up login Google diblokir atau ditutup. Izinkan pop-up browser lalu coba lagi.'
-          : 'Login Google dibatalkan atau gagal. Silakan coba lagi.';
-      setAuthNotice(msg);
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    await logoutGoogle();
-    setOrders([]);
-    setAccounts([]);
-    setActiveMeta(null);
-    setActiveTabTitle('');
-    setNotifications([]);
-    setSelectedOrderId(null);
-    setNeedsAuth(true);
-  };
+    void bootstrapLiveDatabase();
+  }, [bootstrapLiveDatabase]);
 
   const syncFromGoogleSheets = useCallback(
     async (silent: boolean) => {
-      if (needsAuth || isCheckingAuth) return;
       if (!silent) setSyncing(true);
       try {
-        await loadSpreadsheet(activeSpreadsheetId, activeTabTitle || null, {
-          silent,
-        });
-        if (!silent) {
-          showToast('Sinkronisasi Google Sheets selesai.');
+        const res = await fetch('/api/sync', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error(`Sync HTTP ${res.status}`);
         }
+        const data = (await res.json()) as BootstrapApiPayload;
+        applyServerSnapshot(data, { silent });
+        if (!silent) {
+          showToast(
+            `Sinkronisasi selesai (${data.orders.length} DO · ${data.tabs.length} tab).`
+          );
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Gagal menyinkronkan sheet.';
+        setSheetError(msg);
+        if (!silent) showToast(msg);
       } finally {
         if (!silent) setSyncing(false);
       }
     },
-    [
-      activeSpreadsheetId,
-      activeTabTitle,
-      isCheckingAuth,
-      loadSpreadsheet,
-      needsAuth,
-      showToast,
-    ]
+    [applyServerSnapshot, showToast]
   );
 
   // Automatic real-time polling every 15s + immediate sync on tab focus
   useEffect(() => {
-    if (needsAuth || isCheckingAuth) return;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void syncFromGoogleSheets(true);
@@ -435,46 +288,105 @@ export default function App() {
       window.removeEventListener('focus', handleResume);
       document.removeEventListener('visibilitychange', handleResume);
     };
-  }, [isCheckingAuth, needsAuth, syncFromGoogleSheets]);
+  }, [syncFromGoogleSheets]);
+
+  const handleStoreLogin = async (payload: {
+    mode: UserRole;
+    name: string;
+    pin: string;
+  }): Promise<string | null> => {
+    try {
+      const res = await fetch('/api/auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        role?: UserRole;
+        account?: { name: string; role: string };
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.role || !data.account) {
+        return data.error || 'Kredensial tidak valid.';
+      }
+      const nextSession: AuthSession = {
+        role: data.role,
+        operatorName: data.account.name,
+      };
+      setAuthSession(nextSession);
+      setActiveOperator(data.account.name);
+      try {
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+      } catch {
+        // Ignore storage write error
+      }
+      return null;
+    } catch (err) {
+      return err instanceof Error
+        ? err.message
+        : 'Gagal menghubungi server verifikasi akun.';
+    }
+  };
+
+  const handleSignOut = () => {
+    try {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage clear error
+    }
+    setAuthSession(null);
+  };
+
+  // Scope orders: "Resume Semua Data" ('all') across all operational tabs OR specific selected date tab ('tab')
+  const scopedOrders = useMemo(() => {
+    if (dataScope === 'all' || !activeTabTitle) return allOrders;
+    const tabDay = parseSheetTabDate(activeTabTitle)?.day;
+    return allOrders.filter(
+      (o) =>
+        o.sheetTabTitle === activeTabTitle ||
+        (!o.sheetTabTitle && tabDay != null && o.dayNumber === tabDay)
+    );
+  }, [allOrders, dataScope, activeTabTitle]);
 
   const activePeriod = useMemo(
-    () => resolveActiveSheetPeriod(activeTabTitle, orders),
-    [activeTabTitle, orders]
+    () => resolveActiveSheetPeriod(activeTabTitle, scopedOrders),
+    [activeTabTitle, scopedOrders]
   );
-
-  const operationalTabs = useMemo(() => {
-    if (!activeMeta) return [];
-    const dateTabs = getOperationalDateTabs(activeMeta.sheets).map((d) => d.tab);
-    if (dateTabs.length > 0) return dateTabs;
-    return activeMeta.sheets.filter((s) => !isExcludedMetaSheet(s.title));
-  }, [activeMeta]);
 
   const stats = useMemo(
     () =>
-      computeDashboardStats(orders, selectedDay, activePeriod.daysInMonth),
-    [orders, selectedDay, activePeriod.daysInMonth]
+      computeDashboardStats(
+        scopedOrders,
+        selectedDay,
+        activePeriod.daysInMonth
+      ),
+    [scopedOrders, selectedDay, activePeriod.daysInMonth]
   );
 
-  // Queue Google Sheets stage update behind explicit user confirmation dialog
+  // Queue stage update behind confirmation modal
   const handleAdvanceStage = async (
     order: DeliveryOrder,
     nextStage: DOStage
   ) => {
-    const colLetter =
-      order.statusColLetter ?? sheetLayout?.statusColLetter ?? 'K';
+    const colLetter = order.statusColLetter ?? 'K';
     const rowNum = order.sheetRowNumber;
     const cellRange = rowNum ? `${colLetter}${rowNum}` : 'Baris logbook';
     setPendingMutation({
       type: 'update_stage',
       order,
       nextStage,
-      spreadsheetTitle: activeMeta?.title ?? activeSpreadsheetId,
-      sheetTitle: activeTabTitle || operationalTabs[0]?.title || 'Sheet1',
+      spreadsheetTitle: activeSpreadsheetTitle,
+      sheetTitle:
+        order.sheetTabTitle ||
+        activeTabTitle ||
+        operationalTabs[0]?.title ||
+        '01.12.26',
       cellRange,
     });
   };
 
-  // Queue new DO row append behind explicit user confirmation dialog
+  // Queue new DO row append behind confirmation modal
   const handleCreateOrder = async (payload: {
     noDo: string;
     noReceipt: string;
@@ -490,121 +402,72 @@ export default function App() {
     setPendingMutation({
       type: 'append_order',
       payload,
-      spreadsheetTitle: activeMeta?.title ?? activeSpreadsheetId,
-      sheetTitle: activeTabTitle || operationalTabs[0]?.title || 'Sheet1',
+      spreadsheetTitle: activeSpreadsheetTitle,
+      sheetTitle:
+        activeTabTitle || operationalTabs[0]?.title || '01.12.26',
     });
   };
 
-  // Execute confirmed Workspace API mutation
+  // Commit confirmed mutation via backend API (writes overlay + forwards to GAS_WEBAPP_URL)
   const handleConfirmSheetMutation = async () => {
     if (!pendingMutation) return;
-    const token = await getAccessToken();
-    if (!token) {
-      setPendingMutation(null);
-      setNeedsAuth(true);
-      return;
-    }
-
     setMutationBusy(true);
     try {
       if (pendingMutation.type === 'update_stage') {
         const { order, nextStage, sheetTitle } = pendingMutation;
-        const nextStatusLabel = STAGE_LABELS[nextStage];
-        if (order.sheetRowNumber) {
-          const colLetter =
-            order.statusColLetter ?? sheetLayout?.statusColLetter ?? 'K';
-          await updateSheetCellRange(
-            token,
-            activeSpreadsheetId,
-            sheetTitle,
-            `${colLetter}${order.sheetRowNumber}`,
-            [[nextStatusLabel]]
-          );
+        const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            stage: nextStage,
+            operatorName: activeOperator,
+            note: `Update status ke ${STAGE_LABELS[nextStage]} (${sheetTitle})`,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Gagal update DO (HTTP ${res.status})`);
         }
-
-        const nowStamp = new Date()
-          .toISOString()
-          .slice(0, 16)
-          .replace('T', ' ');
-        const updatedOrder: DeliveryOrder = {
-          ...order,
-          stage: nextStage,
-          rawStatus: nextStatusLabel,
-          updatedAt: new Date().toISOString(),
-          timeline: [
-            ...order.timeline,
-            {
-              stage: nextStage,
-              label: nextStatusLabel,
-              timestamp: nowStamp,
-              operator: activeOperator,
-              note: `Tersimpan ke Google Sheet (${sheetTitle})`,
-            },
-          ],
+        const data = (await res.json()) as {
+          order: DeliveryOrder;
+          notification: WhatsAppNotification | null;
         };
-
-        setOrders((prev) =>
-          prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+        setAllOrders((prev) =>
+          prev.map((o) => (o.id === data.order.id ? data.order : o))
         );
-
-        const msg = buildWhatsAppMessage(
-          updatedOrder,
-          nextStage,
-          rules.senderName
-        );
-        const notif: WhatsAppNotification = {
-          id: `wa-${Date.now()}`,
-          doId: updatedOrder.id,
-          noDo: updatedOrder.noDo,
-          customerName: updatedOrder.customerName,
-          phone: updatedOrder.phone || 'Belum diisi (Link wa.me)',
-          stage: nextStage,
-          message: msg,
-          channel: 'auto-rule',
-          status: 'terkirim',
-          createdAt: nowStamp,
-          waUrl: buildWaMeUrl(updatedOrder.phone, msg),
-        };
-        setNotifications((prev) => [notif, ...prev]);
+        if (data.notification) {
+          setNotifications((prev) => [data.notification!, ...prev].slice(0, 80));
+        }
         showToast(
-          `Google Sheet diperbarui: ${updatedOrder.noDo} -> ${nextStatusLabel}`
+          `Status DO ${data.order.noDo} diperbarui ke ${STAGE_LABELS[nextStage]}.`
         );
       } else if (pendingMutation.type === 'append_order') {
         const { payload, sheetTitle } = pendingMutation;
-        const nextNo = orders.length + 1;
-        const rowValues = buildAppendRowValues(
-          {
-            no: nextNo,
-            noDo: payload.noDo,
-            noReceipt: payload.noReceipt,
-            customerName: payload.customerName,
-            address: payload.address,
-            koli: payload.koli,
-            smtName: payload.smtName,
-            deliveryDate: payload.deliveryDate,
-            noRt: payload.noRt,
-            statusLabel: STAGE_LABELS[payload.stage],
-          },
-          sheetLayout ?? undefined
-        );
-
-        await appendSheetRow(token, activeSpreadsheetId, sheetTitle, rowValues);
-        await loadSpreadsheet(activeSpreadsheetId, sheetTitle, {
-          silent: true,
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...payload,
+            sheetTabTitle: sheetTitle,
+          }),
         });
-        showToast(`DO ${payload.noDo} berhasil ditambahkan ke Google Sheets.`);
-      } else if (pendingMutation.type === 'create_spreadsheet') {
-        const createdMeta = await createNewLogbookSpreadsheet(
-          token,
-          pendingMutation.title
-        );
-        setDriveModalOpen(false);
-        await loadSpreadsheet(createdMeta.spreadsheetId, 'LOGBOOK_DATA');
-        showToast(`Spreadsheet "${createdMeta.title}" berhasil dibuat.`);
+        if (!res.ok) {
+          throw new Error(`Gagal menambah DO (HTTP ${res.status})`);
+        }
+        const data = (await res.json()) as {
+          order: DeliveryOrder;
+          notification: WhatsAppNotification | null;
+        };
+        setAllOrders((prev) => [data.order, ...prev]);
+        setSelectedOrderId(data.order.id);
+        if (data.notification) {
+          setNotifications((prev) => [data.notification!, ...prev].slice(0, 80));
+        }
+        showToast(`DO ${data.order.noDo} ditambahkan ke ${sheetTitle}.`);
       }
       setPendingMutation(null);
     } catch (err) {
-      const msg = handleWorkspaceApiError(err);
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyimpan perubahan.';
       setSheetError(msg);
       showToast(msg);
       setPendingMutation(null);
@@ -614,10 +477,23 @@ export default function App() {
   };
 
   const handleUpdatePhone = async (order: DeliveryOrder, phone: string) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.id === order.id ? { ...o, phone } : o))
-    );
-    showToast(`Nomor WA ${order.customerName} diperbarui.`);
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, triggerWhatsapp: false }),
+      });
+      if (!res.ok) throw new Error('Gagal menyimpan nomor WhatsApp.');
+      const data = (await res.json()) as { order: DeliveryOrder };
+      setAllOrders((prev) =>
+        prev.map((o) => (o.id === data.order.id ? data.order : o))
+      );
+      showToast(`Nomor WA ${order.customerName} diperbarui.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memperbarui nomor WA.'
+      );
+    }
   };
 
   const handleSendWhatsApp = async (
@@ -625,52 +501,61 @@ export default function App() {
     phone?: string,
     customMessage?: string
   ) => {
-    const targetPhone = phone?.trim() || order.phone || '';
-    const message =
-      customMessage?.trim() ||
-      buildWhatsAppMessage(order, order.stage, rules.senderName);
-    const notif: WhatsAppNotification = {
-      id: `wa-manual-${Date.now()}`,
-      doId: order.id,
-      noDo: order.noDo,
-      customerName: order.customerName,
-      phone: targetPhone || 'Belum diisi (Link wa.me)',
-      stage: order.stage,
-      message,
-      channel: rules.webhookUrl ? 'webhook' : 'manual',
-      status: 'terkirim',
-      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-      waUrl: buildWaMeUrl(targetPhone, message),
-    };
-    setNotifications((prev) => [notif, ...prev]);
-    if (targetPhone && targetPhone !== order.phone) {
-      setOrders((prev) =>
-        prev.map((o) => (o.id === order.id ? { ...o, phone: targetPhone } : o))
+    try {
+      const res = await fetch('/api/whatsapp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          doId: order.id,
+          phone,
+          customMessage,
+        }),
+      });
+      if (!res.ok) throw new Error('Gagal membuat notifikasi WhatsApp.');
+      const data = (await res.json()) as { notification: WhatsAppNotification };
+      setNotifications((prev) => [data.notification, ...prev].slice(0, 80));
+      if (phone?.trim()) {
+        setAllOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id ? { ...o, phone: phone.trim() } : o
+          )
+        );
+      }
+      showToast(`Notifikasi WhatsApp untuk ${order.noDo} siap dikirim.`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengirim notifikasi WA.'
       );
     }
-    showToast(`Notifikasi WhatsApp untuk ${order.noDo} siap dikirim.`);
   };
 
   const handleUpdateRules = async (next: WhatsAppRules) => {
     setRules(next);
+    try {
+      await fetch('/api/whatsapp/rules', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+    } catch {
+      // Keep local rule state even on transient network error
+    }
     showToast('Pengaturan notifikasi WhatsApp disimpan.');
   };
 
-  const handleOpenDrivePicker = () => {
-    setDriveModalOpen(true);
-    void loadDriveFiles();
-  };
+  const mapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '';
 
-  if (isCheckingAuth) {
-    return <AuthLoadingScreen />;
-  }
-
-  if (needsAuth) {
+  if (!authSession) {
     return (
-      <GoogleConnectScreen
-        onSignIn={handleLogin}
-        isSigningIn={isLoggingIn}
-        notice={authNotice}
+      <StoreLoginScreen
+        accounts={accounts}
+        totalDo={allOrders.length}
+        totalTabs={operationalTabs.length}
+        syncSource={syncSource}
+        loadingSheet={loadingSheet}
+        sheetError={sheetError}
+        onRetrySync={() => void bootstrapLiveDatabase()}
+        onLogin={handleStoreLogin}
       />
     );
   }
@@ -681,11 +566,9 @@ export default function App() {
       : [
           {
             name: activeOperator,
-            role: googleUser?.email || 'Google Workspace Operator',
+            role: 'Operator Store',
           },
         ];
-
-  const mapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '';
 
   return (
     <APIProvider
@@ -721,21 +604,38 @@ export default function App() {
         </div>
       )}
 
-      {viewMode === 'world3d' ? (
+      {authSession.role === 'client' ? (
+        <ClientTrackerView
+          orders={allOrders}
+          clientName={authSession.operatorName}
+          syncSource={syncSource}
+          lastSyncedAt={lastSyncedAt}
+          syncing={syncing}
+          onSync={() => syncFromGoogleSheets(false)}
+          onSignOut={handleSignOut}
+        />
+      ) : viewMode === 'world3d' ? (
         <LogisticsWorld3D
-          orders={orders}
+          orders={scopedOrders}
           stats={stats}
           activeScene={activeScene}
-          syncSource="google-sheets-live"
-          activeSheetTitle={activeMeta?.title}
-          activeTabTitle={activeTabTitle}
-          activePeriodLabel={activePeriod.label}
-          userEmail={googleUser?.email}
+          syncSource={syncSource}
+          activeSheetTitle={activeSpreadsheetTitle}
+          activeTabTitle={
+            dataScope === 'all'
+              ? `Semua Tab (${allOrders.length} DO)`
+              : activeTabTitle
+          }
+          activePeriodLabel={
+            dataScope === 'all'
+              ? `Resume Semua Data (${activePeriod.monthName} ${activePeriod.year})`
+              : activePeriod.label
+          }
+          userEmail={`${activeOperator} · Sheet ID ${SHEET_ID.slice(0, 6)}...`}
           loadingSheet={loadingSheet}
           sheetError={sheetError}
           onRetrySheet={() => void syncFromGoogleSheets(false)}
-          onOpenDrivePicker={handleOpenDrivePicker}
-          onSignOut={() => void handleSignOut()}
+          onSignOut={handleSignOut}
           onSelectScene={setActiveScene}
           onOpenDashboard={(tab = 'overview') => {
             setDashboardTab(tab);
@@ -749,14 +649,21 @@ export default function App() {
         />
       ) : (
         <DashboardOS
-          orders={orders}
+          orders={scopedOrders}
           stats={stats}
           activePeriod={activePeriod}
           operationalTabs={operationalTabs}
           onSelectTab={(tabTitle) => {
             setSelectedDay(null);
-            void loadSpreadsheet(activeSpreadsheetId, tabTitle);
+            setActiveTabTitle(tabTitle);
+            setDataScope('tab');
           }}
+          dataScope={dataScope}
+          onDataScopeChange={(scope) => {
+            setSelectedDay(null);
+            setDataScope(scope);
+          }}
+          totalAllDo={allOrders.length}
           accounts={effectiveAccounts}
           activeOperator={activeOperator}
           onSwitchOperator={setActiveOperator}
@@ -768,17 +675,16 @@ export default function App() {
           onSelectOrderId={setSelectedOrderId}
           selectedDay={selectedDay}
           onSelectDay={setSelectedDay}
-          syncSource="google-sheets-live"
+          syncSource={syncSource}
           lastSyncedAt={lastSyncedAt}
           syncing={syncing}
           loadingSheet={loadingSheet}
           sheetError={sheetError}
-          activeSpreadsheetTitle={activeMeta?.title}
+          activeSpreadsheetTitle={activeSpreadsheetTitle}
           activeTabTitle={activeTabTitle}
-          userEmail={googleUser?.email}
+          userEmail={`Operator: ${activeOperator}`}
           onRetrySheet={() => void syncFromGoogleSheets(false)}
-          onOpenDrivePicker={handleOpenDrivePicker}
-          onSignOut={() => void handleSignOut()}
+          onSignOut={handleSignOut}
           onSyncSheet={() => syncFromGoogleSheets(false)}
           onAdvanceStage={handleAdvanceStage}
           onUpdatePhone={handleUpdatePhone}
@@ -790,31 +696,6 @@ export default function App() {
           toastMessage={toastMessage}
         />
       )}
-
-      <DriveSpreadsheetModal
-        open={driveModalOpen}
-        onClose={() => setDriveModalOpen(false)}
-        files={driveFiles}
-        loadingFiles={loadingDriveFiles}
-        filesError={driveFilesError}
-        activeSpreadsheetId={activeSpreadsheetId}
-        activeMeta={activeMeta}
-        activeTabTitle={activeTabTitle}
-        onRefreshDriveFiles={loadDriveFiles}
-        onSelectSpreadsheet={async (id, preferredTab) => {
-          setSelectedDay(null);
-          await loadSpreadsheet(id, preferredTab ?? null);
-          setDriveModalOpen(false);
-        }}
-        onSelectTab={async (tabTitle) => {
-          setSelectedDay(null);
-          await loadSpreadsheet(activeSpreadsheetId, tabTitle);
-          setDriveModalOpen(false);
-        }}
-        onRequestCreateSpreadsheet={(title) =>
-          setPendingMutation({ type: 'create_spreadsheet', title })
-        }
-      />
 
       <SheetActionModal
         mutation={pendingMutation}

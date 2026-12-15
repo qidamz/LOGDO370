@@ -66,9 +66,13 @@ export interface DeliveryOrder {
   updatedAt: string;
   timeline: TimelineEntry[];
   sheetRowNumber?: number;
+  sheetTabTitle?: string;
+  sheetGid?: string;
   statusColLetter?: string;
   rtColLetter?: string;
 }
+
+export type UserRole = 'operator' | 'client';
 
 export interface DriveSpreadsheetItem {
   id: string;

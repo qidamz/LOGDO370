@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
-  Film,
   FolderOpen,
   Home,
   LogOut,
@@ -33,11 +32,13 @@ import {
   buildCityCar,
   buildClusterHouse,
   buildDeliveryTruck,
+  buildDistantMountainRidge,
   buildForklift,
   buildInformaTerminalBuilding,
   buildInformaUpperCrown,
   buildPalmTree,
   buildRoadRibbonMesh,
+  buildRoadsideShrub,
   buildStreetLamp,
   buildTree,
   buildWarehouseRack,
@@ -131,21 +132,21 @@ const SCENE_PRESETS: CameraPreset[] = [
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 
-const _dayBg = new THREE.Color(0xe8eef5);
+const _dayBg = new THREE.Color(0xdde8ef);
 const _nightBg = new THREE.Color(0x050b16);
-const _dayGround = new THREE.Color(0xdbe6d5);
-const _nightGround = new THREE.Color(0x060c18);
+const _dayGround = new THREE.Color(0xffffff);
+const _nightGround = new THREE.Color(0x1f2b22);
 const _dayConcrete = new THREE.Color(0xdbe0e6);
 const _nightConcrete = new THREE.Color(0x0f172a);
 const _dayRoadTint = new THREE.Color(0xffffff);
 const _nightRoadTint = new THREE.Color(0x475569);
 const _dayWallTint = new THREE.Color(0xf4f6f9);
 const _nightWallTint = new THREE.Color(0x64748b);
-const _daySunColor = new THREE.Color(0xfff1d6);
+const _daySunColor = new THREE.Color(0xffe6bd);
 const _nightMoonColor = new THREE.Color(0x60a5fa);
-const _dayHemiSky = new THREE.Color(0xe0f2fe);
+const _dayHemiSky = new THREE.Color(0xe6f2ff);
 const _nightHemiSky = new THREE.Color(0x1e3a8a);
-const _dayHemiGround = new THREE.Color(0xcbd5e1);
+const _dayHemiGround = new THREE.Color(0xb6c49d);
 const _nightHemiGround = new THREE.Color(0x050b16);
 
 const _daySkyDomeTint = new THREE.Color(0xffffff);
@@ -158,10 +159,11 @@ function createSkyDomeTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#60A5FA');
-    grad.addColorStop(0.45, '#BAE6FD');
-    grad.addColorStop(0.75, '#E0F2FE');
-    grad.addColorStop(1, '#F1F5F9');
+    grad.addColorStop(0, '#6FA8DC');
+    grad.addColorStop(0.38, '#B8D8EE');
+    grad.addColorStop(0.68, '#EAE9DC');
+    grad.addColorStop(0.88, '#F6DFB9');
+    grad.addColorStop(1, '#E2ECE9');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
   }
@@ -212,10 +214,6 @@ export function LogisticsWorld3D({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [webglFallback, setWebglFallback] = useState(false);
   const [hoveredHotspot, setHoveredHotspot] = useState<string | null>(null);
-  const [autoOrbit, setAutoOrbit] = useState(false);
-
-  const autoOrbitRef = useRef(false);
-  autoOrbitRef.current = autoOrbit;
 
   const initialLightingMode = useMemo<LightingMode>(() => {
     const q = new URLSearchParams(window.location.search).get('lighting');
@@ -403,11 +401,14 @@ export function LogisticsWorld3D({
     const billboardTex1 = createInformaBillboardTexture(1);
     billboardTex1.anisotropy = maxAnisotropy;
 
-    // Ground Terrain Base (y = 0)
+    // Ground Terrain Base (y = 0) + Misty Distant Banten Mountain Ridge
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(280, 280), mats.groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
+
+    const mountainRidge = buildDistantMountainRidge();
+    scene.add(mountainRidge);
 
     const interactables: THREE.Object3D[] = [];
     const registerHitbox = (
@@ -851,22 +852,43 @@ export function LogisticsWorld3D({
     }
 
     const treeCoords: Array<[number, number, number]> = [
-      [-37, -6, 1.05],
-      [-38, 2, 0.9],
-      [-36, 14, 1.15],
-      [-14, -7, 0.95],
-      [-9, -11, 1.05],
-      [6, -13, 0.9],
-      [-2, 27, 1.1],
-      [9, 27, 0.95],
-      [38, 10, 1.05],
-      [38, 28, 0.95],
-      [10, -20, 1.1],
+      [-37, -6, 1.15],
+      [-38, 2, 1.0],
+      [-36, 14, 1.25],
+      [-14, -7, 1.05],
+      [-9, -11, 1.15],
+      [6, -13, 1.0],
+      [-2, 27, 1.2],
+      [9, 27, 1.05],
+      [38, 10, 1.15],
+      [38, 28, 1.05],
+      [10, -20, 1.2],
+      [42, -8, 1.3],
+      [-26, -18, 1.25],
     ];
+    const shadeTrees: THREE.Group[] = [];
     for (const [tx, tz, ts] of treeCoords) {
       const tree = buildTree(mats, ts);
       tree.position.set(tx, 0, tz);
       scene.add(tree);
+      shadeTrees.push(tree);
+    }
+
+    const shrubCoords: Array<[number, number, number]> = [
+      [-15.2, 14.5, 1.0],
+      [-7.2, 18.8, 0.9],
+      [3.5, 20.6, 1.1],
+      [16.2, 16.8, 0.95],
+      [29.6, 7.2, 1.05],
+      [18.8, -8.5, 0.9],
+      [8.2, 1.8, 1.15],
+      [32.5, 29.8, 1.1],
+      [-19.5, -2.5, 1.0],
+    ];
+    for (const [sx, sz, ss] of shrubCoords) {
+      const shrub = buildRoadsideShrub(mats, ss);
+      shrub.position.set(sx, 0, sz);
+      scene.add(shrub);
     }
 
     // =========================================================================
@@ -901,9 +923,6 @@ export function LogisticsWorld3D({
 
     controls.addEventListener('start', () => {
       cameraAnimating = false;
-      if (autoOrbitRef.current) {
-        setAutoOrbit(false);
-      }
     });
 
     const raycaster = new THREE.Raycaster();
@@ -1077,12 +1096,18 @@ export function LogisticsWorld3D({
         carriageB.position.y = 0.28 + (0.5 + 0.5 * Math.cos(elapsed * 0.95)) * 0.78;
       }
 
-      // Coastal Cilegon breeze swaying tropical palm fronds
+      // Coastal Cilegon breeze swaying tropical palm fronds & shade tree canopies
       for (let i = 0; i < palms.length; i++) {
         const crownGroup = palms[i].userData.crownGroup as THREE.Group | undefined;
         if (crownGroup) {
           crownGroup.rotation.z = Math.sin(elapsed * 1.2 + i * 0.9) * 0.045;
           crownGroup.rotation.x = Math.cos(elapsed * 0.9 + i * 0.6) * 0.03;
+        }
+      }
+      for (let i = 0; i < shadeTrees.length; i++) {
+        const canopyGroup = shadeTrees[i].userData.canopyGroup as THREE.Group | undefined;
+        if (canopyGroup) {
+          canopyGroup.rotation.z = Math.sin(elapsed * 0.8 + i * 1.1) * 0.018;
         }
       }
 
@@ -1091,7 +1116,7 @@ export function LogisticsWorld3D({
       roofGroup.position.y = currentRoofLift * 7.2;
       roofGroup.visible = currentRoofLift < 0.92;
 
-      controls.autoRotate = !isSoftwareGl && autoOrbitRef.current && !cameraAnimating;
+      controls.autoRotate = false;
 
       // Smooth camera transition
       if (cameraAnimating) {
@@ -1562,23 +1587,6 @@ export function LogisticsWorld3D({
                   </button>
                 );
               })}
-
-              <button
-                type="button"
-                onClick={() => setAutoOrbit((v) => !v)}
-                aria-pressed={autoOrbit}
-                title="Mode Sinema (Putar kamera 3D otomatis)"
-                className={`inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  autoOrbit
-                    ? 'bg-sky-600 text-white'
-                    : effectiveNight
-                      ? 'text-slate-300 hover:bg-white/10'
-                      : 'text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Film className="w-3.5 h-3.5" />
-                <span>Sinema</span>
-              </button>
             </div>
           </div>
         )}

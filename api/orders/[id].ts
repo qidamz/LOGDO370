@@ -9,8 +9,8 @@ import {
   type ApiResponse,
   applyOverlay,
   dispatchWebhookIfConfigured,
+  fetchLiveSheetSnapshot,
   loadOverlay,
-  loadSeed,
   pushToGasIfConfigured,
   readJsonBody,
   saveOverlay,
@@ -33,9 +33,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
   >(req);
 
-  const seed = loadSeed();
+  const live = await fetchLiveSheetSnapshot({ cacheMs: 15_000 });
   const overlay = loadOverlay();
-  const allOrders = applyOverlay(seed.orders, overlay);
+  const allOrders = applyOverlay(live.orders, overlay);
   const existing = allOrders.find((o) => o.id === id);
 
   if (!existing) {
@@ -120,10 +120,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   saveOverlay(overlay);
   await pushToGasIfConfigured({
     action: 'updateStatus',
+    sheetTabTitle: updatedOrder.sheetTabTitle,
     noDo: updatedOrder.noDo,
     noRt: updatedOrder.noRt,
     rawStatus: updatedOrder.rawStatus,
     phone: updatedOrder.phone,
+    operatorName: body.operatorName,
   });
 
   res.status(200).json({ order: updatedOrder, notification: createdNotification });

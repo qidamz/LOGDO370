@@ -25,6 +25,10 @@ interface StoreOverviewPanelProps {
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
   activePeriod: ActiveSheetPeriod;
+  dataScope?: 'all' | 'tab';
+  onDataScopeChange?: (scope: 'all' | 'tab') => void;
+  activeTabTitle?: string;
+  totalAllDo?: number;
 }
 
 export function StoreOverviewPanel({
@@ -32,8 +36,12 @@ export function StoreOverviewPanel({
   selectedDay,
   onSelectDay,
   activePeriod,
+  dataScope = 'all',
+  onDataScopeChange,
+  activeTabTitle,
+  totalAllDo,
 }: StoreOverviewPanelProps) {
-  const daysWithData = stats.dailyVolume.filter((d) => d.totalDo > 0).slice(0, 8);
+  const daysWithData = stats.dailyVolume.filter((d) => d.totalDo > 0).slice(0, 12);
   const arcRadius = 38;
   const arcCircumference = Math.PI * arcRadius;
   const arcOffset =
@@ -44,16 +52,51 @@ export function StoreOverviewPanel({
       aria-label="Ringkasan Store"
       className="rounded-2xl bg-[#101B25]/90 border border-white/10 p-4"
     >
-      <div className="flex items-center justify-between gap-2 mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
         <h2 className="text-sm font-display font-semibold text-white">
           Store Overview
         </h2>
         <span className="text-[11px] text-slate-400 tabular-nums">
           {selectedDay
             ? `Tgl ${String(selectedDay).padStart(2, '0')} ${activePeriod.monthShort} ${activePeriod.year}`
-            : activePeriod.label}
+            : dataScope === 'all'
+              ? `Resume Semua (${activePeriod.monthName} ${activePeriod.year})`
+              : `Tab ${activeTabTitle || activePeriod.tabTitle}`}
         </span>
       </div>
+
+      {onDataScopeChange && (
+        <div className="mb-3 grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#09121A] border border-white/10 text-[11px]">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectDay(null);
+              onDataScopeChange('all');
+            }}
+            className={`py-1 px-2 rounded-lg font-medium transition-colors truncate cursor-pointer ${
+              dataScope === 'all'
+                ? 'bg-[#13447C] text-white font-semibold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Resume Semua{typeof totalAllDo === 'number' ? ` (${totalAllDo})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectDay(null);
+              onDataScopeChange('tab');
+            }}
+            className={`py-1 px-2 rounded-lg font-medium transition-colors truncate cursor-pointer ${
+              dataScope === 'tab'
+                ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30 font-semibold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Tab {activeTabTitle || activePeriod.tabTitle}
+          </button>
+        </div>
+      )}
 
       {/* 2x2 Halora KPI Grid */}
       <div className="grid grid-cols-2 gap-2.5">
@@ -431,6 +474,7 @@ interface DailyDispatchChartProps {
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
   activePeriod: ActiveSheetPeriod;
+  dataScope?: 'all' | 'tab';
 }
 
 export function DailyDispatchChart({
@@ -438,6 +482,7 @@ export function DailyDispatchChart({
   selectedDay,
   onSelectDay,
   activePeriod,
+  dataScope = 'all',
 }: DailyDispatchChartProps) {
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const maxKoli = Math.max(
@@ -459,7 +504,9 @@ export function DailyDispatchChart({
           <p className="text-[11px] text-slate-400">
             {activeHover
               ? `Tgl ${activeHover.label} ${activePeriod.monthShort} ${activePeriod.year} · ${activeHover.totalDo} DO (${activeHover.totalKoli} Koli)`
-              : `Sheet aktif: ${activePeriod.tabTitle} · Klik tanggal untuk filter`}
+              : dataScope === 'all'
+                ? `Resume Semua Tab Tanggal (${stats.totalDo} DO) · Klik bar tanggal untuk filter`
+                : `Sheet aktif: ${activePeriod.tabTitle} · Klik tanggal untuk filter`}
           </p>
         </div>
         {selectedDay && (

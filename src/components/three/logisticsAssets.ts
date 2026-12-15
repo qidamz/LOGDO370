@@ -566,6 +566,139 @@ export function createSoftContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function createMeadowTerrainTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#8FA368';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Organic soil / moss / sunlit grass patches
+    for (let i = 0; i < 48; i++) {
+      const x = (i * 173 + 37) % 512;
+      const y = (i * 251 + 83) % 512;
+      const r = 36 + (i % 5) * 18;
+      const grad = ctx.createRadialGradient(x, y, 4, x, y, r);
+      if (i % 3 === 0) {
+        grad.addColorStop(0, 'rgba(170, 184, 96, 0.36)');
+      } else if (i % 3 === 1) {
+        grad.addColorStop(0, 'rgba(92, 118, 62, 0.34)');
+      } else {
+        grad.addColorStop(0, 'rgba(130, 118, 78, 0.22)');
+      }
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fine grass blade micro-strokes for Blender/Higgsfield ground fidelity
+    for (let i = 0; i < 4200; i++) {
+      const x = (i * 97 + (i % 13) * 19) % 512;
+      const y = (i * 193 + (i % 7) * 29) % 512;
+      const h = 3 + (i % 5);
+      ctx.fillStyle =
+        i % 4 === 0
+          ? 'rgba(195, 206, 128, 0.42)'
+          : i % 4 === 1
+            ? 'rgba(72, 102, 48, 0.45)'
+            : i % 4 === 2
+              ? 'rgba(122, 145, 76, 0.38)'
+              : 'rgba(104, 92, 64, 0.25)';
+      ctx.fillRect(x, y, 1.5, h);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 22);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createTerrainBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 3200; i++) {
+      const x = (i * 89) % 256;
+      const y = (i * 167) % 256;
+      const v = i % 3 === 0 ? 195 : i % 2 === 0 ? 130 : 68;
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 3);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 22);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createStuccoBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#848484';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 1800; i++) {
+      const x = (i * 61) % 256;
+      const y = (i * 149) % 256;
+      const v = i % 2 === 0 ? 156 : 102;
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createFoliageCanopyTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#6E8F43';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 900; i++) {
+      const x = (i * 79) % 256;
+      const y = (i * 131) % 256;
+      const r = 4 + (i % 6);
+      ctx.fillStyle =
+        i % 3 === 0
+          ? 'rgba(154, 184, 86, 0.52)'
+          : i % 3 === 1
+            ? 'rgba(56, 86, 36, 0.56)'
+            : 'rgba(116, 146, 62, 0.48)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export interface SharedLogisticsMaterials {
   fleetNavyPaint: THREE.MeshPhysicalMaterial;
   accentCrimsonPaint: THREE.MeshPhysicalMaterial;
@@ -623,6 +756,14 @@ export function createSharedMaterials(
   const concretePaverTex = createConcretePaverTexture();
   concretePaverTex.anisotropy = maxAnisotropy;
   const contactShadowTex = createSoftContactShadowTexture();
+  const meadowTex = createMeadowTerrainTexture();
+  meadowTex.anisotropy = maxAnisotropy;
+  const meadowBumpTex = createTerrainBumpTexture();
+  meadowBumpTex.anisotropy = maxAnisotropy;
+  const stuccoBumpTex = createStuccoBumpTexture();
+  stuccoBumpTex.anisotropy = maxAnisotropy;
+  const foliageTex = createFoliageCanopyTexture();
+  foliageTex.anisotropy = maxAnisotropy;
 
   return {
     fleetNavyPaint: new THREE.MeshPhysicalMaterial({
@@ -769,7 +910,10 @@ export function createSharedMaterials(
       roughness: 0.2,
     }),
     groundMat: new THREE.MeshStandardMaterial({
-      color: 0xdbe6d5,
+      color: 0xffffff,
+      map: meadowTex,
+      bumpMap: meadowBumpTex,
+      bumpScale: 0.14,
       roughness: 0.94,
       metalness: 0.0,
     }),
@@ -777,20 +921,24 @@ export function createSharedMaterials(
       color: 0xffffff,
       map: roadTex,
       bumpMap: asphaltBumpTex,
-      bumpScale: 0.04,
-      roughness: 0.78,
+      bumpScale: 0.055,
+      roughness: 0.76,
       metalness: 0.06,
     }),
     concrete: new THREE.MeshStandardMaterial({
       color: 0xdbe0e6,
       map: concretePaverTex,
+      bumpMap: stuccoBumpTex,
+      bumpScale: 0.03,
       roughness: 0.84,
       metalness: 0.03,
     }),
     wallLight: new THREE.MeshStandardMaterial({
       color: 0xf4f6f9,
-      roughness: 0.68,
-      metalness: 0.04,
+      bumpMap: stuccoBumpTex,
+      bumpScale: 0.045,
+      roughness: 0.72,
+      metalness: 0.03,
     }),
     safetyYellow: new THREE.MeshStandardMaterial({
       color: 0xfacc15,
@@ -828,18 +976,26 @@ export function createSharedMaterials(
       metalness: 0.2,
     }),
     foliageLight: new THREE.MeshStandardMaterial({
-      color: 0x7cb342,
-      roughness: 0.82,
+      color: 0xa3c962,
+      map: foliageTex,
+      bumpMap: foliageTex,
+      bumpScale: 0.08,
+      roughness: 0.86,
       metalness: 0.0,
     }),
     foliageDark: new THREE.MeshStandardMaterial({
-      color: 0x4b7f2c,
-      roughness: 0.85,
+      color: 0x6c9340,
+      map: foliageTex,
+      bumpMap: foliageTex,
+      bumpScale: 0.09,
+      roughness: 0.88,
       metalness: 0.0,
     }),
     trunk: new THREE.MeshStandardMaterial({
-      color: 0x795548,
-      roughness: 0.9,
+      color: 0x5c4033,
+      bumpMap: stuccoBumpTex,
+      bumpScale: 0.08,
+      roughness: 0.92,
       metalness: 0.0,
     }),
     water: new THREE.MeshPhysicalMaterial({
@@ -1856,30 +2012,167 @@ export function buildForklift(mats: SharedLogisticsMaterials): THREE.Group {
 }
 
 /**
- * Builds a composite shade tree pivoted at bottom-center.
+ * Builds an organic botanical shade tree with flared trunk, secondary branches,
+ * layered textured canopy clusters, and ground contact shadow (Blender/Higgsfield look).
  */
 export function buildTree(
   mats: SharedLogisticsMaterials,
   scale = 1
 ): THREE.Group {
   const g = new THREE.Group();
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 3.4),
+    mats.contactShadowMat
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  g.add(shadow);
+
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.2, 1.0, 8),
+    new THREE.CylinderGeometry(0.14, 0.26, 1.55, 8),
     mats.trunk
   );
-  trunk.position.y = 0.5;
+  trunk.position.y = 0.78;
   trunk.castShadow = true;
   g.add(trunk);
 
-  const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78, 1), mats.foliageDark);
-  c1.position.set(0, 1.45, 0);
-  c1.castShadow = true;
-  g.add(c1);
+  const branchGeo = new THREE.CylinderGeometry(0.06, 0.11, 0.95, 6);
+  for (const [bx, bz, rx, rz] of [
+    [0.24, 0.08, 0.18, -0.52],
+    [-0.22, -0.14, -0.22, 0.48],
+    [0.04, 0.24, 0.46, 0.12],
+  ]) {
+    const branch = new THREE.Mesh(branchGeo, mats.trunk);
+    branch.position.set(bx, 1.55, bz);
+    branch.rotation.set(rx, 0, rz);
+    branch.castShadow = true;
+    g.add(branch);
+  }
 
-  const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.56, 1), mats.foliageLight);
-  c2.position.set(0.28, 1.75, 0.18);
-  g.add(c2);
+  const canopyClusters: Array<[number, number, number, number, boolean]> = [
+    [0, 2.35, 0, 1.05, false],
+    [0.62, 2.08, 0.34, 0.78, true],
+    [-0.58, 2.12, -0.28, 0.82, false],
+    [0.18, 2.82, -0.25, 0.74, true],
+    [-0.25, 2.52, 0.56, 0.72, false],
+    [0.42, 2.58, 0.42, 0.65, true],
+  ];
 
+  const canopyGroup = new THREE.Group();
+  for (const [cx, cy, cz, r, isLight] of canopyClusters) {
+    const puff = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(r, 1),
+      isLight ? mats.foliageLight : mats.foliageDark
+    );
+    puff.position.set(cx, cy, cz);
+    puff.scale.set(1.15, 0.86, 1.1);
+    puff.castShadow = true;
+    puff.receiveShadow = true;
+    canopyGroup.add(puff);
+  }
+  g.add(canopyGroup);
+
+  g.userData = { canopyGroup };
   g.scale.setScalar(scale);
   return g;
+}
+
+/**
+ * Builds organic roadside botanical shrubs/hedges to soften concrete curbs and lawn hills.
+ */
+export function buildRoadsideShrub(
+  mats: SharedLogisticsMaterials,
+  scale = 1
+): THREE.Group {
+  const shrub = new THREE.Group();
+  const puffs: Array<[number, number, number, number, boolean]> = [
+    [0, 0.34, 0, 0.44, false],
+    [0.34, 0.26, 0.16, 0.32, true],
+    [-0.32, 0.28, -0.14, 0.34, true],
+  ];
+  for (const [x, y, z, r, light] of puffs) {
+    const m = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(r, 1),
+      light ? mats.foliageLight : mats.foliageDark
+    );
+    m.position.set(x, y, z);
+    m.scale.set(1.2, 0.82, 1.15);
+    m.castShadow = true;
+    shrub.add(m);
+  }
+  shrub.scale.setScalar(scale);
+  return shrub;
+}
+
+/**
+ * Builds a distant misty Banten mountain ridge ring around the horizon (Foto 3 atmosphere).
+ */
+export function buildDistantMountainRidge(): THREE.Mesh {
+  const radialSegs = 96;
+  const ringSegs = 4;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const baseColor = new THREE.Color(0x526b4a);
+  const midColor = new THREE.Color(0x63786a);
+  const peakColor = new THREE.Color(0x889cab);
+  const tmpColor = new THREE.Color();
+
+  for (let r = 0; r <= ringSegs; r++) {
+    const ringT = r / ringSegs;
+    for (let s = 0; s <= radialSegs; s++) {
+      const theta = (s / radialSegs) * Math.PI * 2;
+      const radius = 88 + ringT * 52;
+
+      const wave =
+        Math.sin(theta * 5 + 0.4) * 5.2 +
+        Math.cos(theta * 9 - 0.8) * 3.4 +
+        Math.sin(theta * 15 + 1.7) * 1.9 +
+        Math.cos(theta * 23) * 0.9;
+
+      const profile = Math.sin(ringT * Math.PI);
+      const y =
+        r === 0 || r === ringSegs
+          ? -0.8
+          : Math.max(1.2, profile * (14.5 + wave));
+
+      positions.push(Math.cos(theta) * radius, y, Math.sin(theta) * radius);
+
+      const hNorm = THREE.MathUtils.clamp(y / 22, 0, 1);
+      if (hNorm < 0.45) {
+        tmpColor.copy(baseColor).lerp(midColor, hNorm / 0.45);
+      } else {
+        tmpColor.copy(midColor).lerp(peakColor, (hNorm - 0.45) / 0.55);
+      }
+      colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+    }
+  }
+
+  const rowLen = radialSegs + 1;
+  for (let r = 0; r < ringSegs; r++) {
+    for (let s = 0; s < radialSegs; s++) {
+      const a = r * rowLen + s;
+      const b = a + rowLen;
+      indices.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.96,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
 }

@@ -4,13 +4,14 @@ import {
   buildWaMeUrl,
   buildWhatsAppMessage,
   parseLogbookCsv,
+  parseSheetTabDate,
 } from '../../src/utils/sheetParser';
 import {
   type ApiRequest,
   type ApiResponse,
   applyOverlay,
+  fetchLiveSheetSnapshot,
   loadOverlay,
-  loadSeed,
   pushToGasIfConfigured,
   readJsonBody,
   saveOverlay,
@@ -34,6 +35,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     noRt?: string;
     phone?: string;
     stage?: DOStage;
+    sheetTabTitle?: string;
   }>(req);
 
   if (!body.noDo?.trim() || !body.customerName?.trim() || !body.address?.trim()) {
@@ -41,12 +43,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
-  const seed = loadSeed();
+  const live = await fetchLiveSheetSnapshot({ cacheMs: 15_000 });
   const overlay = loadOverlay();
 
-  const csvLine = `0,"${body.noDo.replace(/"/g, '""')}","${(body.noReceipt ?? '').replace(/"/g, '""')}","${body.customerName.replace(/"/g, '""')}","${body.address.replace(/"/g, '""')}",${body.koli ?? 1},"${(body.smtName ?? 'Tim Store Cilegon').replace(/"/g, '""')}",${body.deliveryDate ?? '2026-12-12'},"${(body.noRt ?? '').replace(/"/g, '""')}","${STAGE_LABELS[body.stage ?? 'persiapan']}"`;
+  const targetTab = body.sheetTabTitle || live.activeTabTitle;
+  const tabPeriod = parseSheetTabDate(targetTab);
+  const deliveryDate = body.deliveryDate || tabPeriod?.isoDate || '2026-12-01';
+
+  const csvLine = `0,"${body.noDo.replace(/"/g, '""')}","${(body.noReceipt ?? '').replace(/"/g, '""')}","${body.customerName.replace(/"/g, '""')}","${body.address.replace(/"/g, '""')}",${body.koli ?? 1},"${(body.smtName ?? 'Tim Store Cilegon').replace(/"/g, '""')}",${deliveryDate},"${(body.noRt ?? '').replace(/"/g, '""')}","${STAGE_LABELS[body.stage ?? 'persiapan']}"`;
   const parsed = parseLogbookCsv(
-    `NO,NOMOR DO,NOMOR RECEIPT,NAMA CUSTOMER,ALAMAT CUSTOMER,KOLI,NAMA SMT,TANGGAL PENGIRIMAN,NOMOR REQUEST TRANSPORT,KETERANGAN STATUS PENGIRIMAN\n${csvLine}`
+    `NO,NOMOR DO,NOMOR RECEIPT,NAMA CUSTOMER,ALAMAT CUSTOMER,KOLI,NAMA SMT,TANGGAL PENGIRIMAN,NOMOR REQUEST TRANSPORT,KETERANGAN STATUS PENGIRIMAN\n${csvLine}`,
+    deliveryDate,
+    { tabTitle: targetTab }
   );
   const newOrder = parsed[0];
   if (!newOrder) {
@@ -55,8 +63,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   newOrder.id = `do-custom-${Date.now()}`;
-  newOrder.no = applyOverlay(seed.orders, overlay).length + 1;
+  newOrder.no = applyOverlay(live.orders, overlay).length + 1;
   newOrder.phone = body.phone?.trim() ?? '';
+  newOrder.sheetTabTitle = targetTab;
   if (body.stage) newOrder.stage = body.stage;
 
   overlay.customOrders = [newOrder, ...overlay.customOrders];
@@ -83,6 +92,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   saveOverlay(overlay);
   await pushToGasIfConfigured({
     action: 'createOrder',
+    sheetTabTitle: targetTab,
     noDo: newOrder.noDo,
     noReceipt: newOrder.noReceipt,
     customerName: newOrder.customerName,

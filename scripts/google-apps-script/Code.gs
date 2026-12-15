@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * GOOGLE APPS SCRIPT — CILEGON DO REAL-TIME MONITOR & AUTO-WHATSAPP
+ * GOOGLE APPS SCRIPT — INFORMA CILEGON DO MONITOR & AUTO-WHATSAPP
  * Spreadsheet ID: 13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM
  * ============================================================================
  * Cara Pasang:
@@ -13,14 +13,14 @@
  *    - Execute as: Me
  *    - Who has access: Anyone
  * 5. Salin URL Web App untuk diintegrasikan ke Vercel (env GAS_WEBAPP_URL).
- * 6. Untuk auto-WA saat kolom Status diedit langsung di Sheet:
+ * 6. Untuk auto-WA saat kolom Status/Keterangan diedit langsung di Sheet:
  *    - Menu Triggers (ikon jam) -> Add Trigger -> pilih `onSheetEditAutoWA`
  *    - Event source: From spreadsheet -> Event type: On edit.
  */
 
 const CONFIG = {
   SPREADSHEET_ID: '13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM',
-  LOGBOOK_SHEET: 'LOGBOOK_DATA',
+  FALLBACK_LOGBOOK_SHEET: 'LOGBOOK_DATA',
   USERS_SHEET: 'USER_AKUN',
   WA_LOG_SHEET: 'WA_OUTBOX_LOG',
 };
@@ -31,6 +31,97 @@ function getSpreadsheet_() {
     if (active) return active;
   } catch (_) {}
   return SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+}
+
+function isMetaSheet_(name) {
+  const upper = String(name || '').trim().toUpperCase().replace(/\s+/g, '_');
+  return (
+    upper === 'USER_AKUN' ||
+    upper === 'WA_OUTBOX_LOG' ||
+    upper === 'WA_OUTBOX' ||
+    upper === 'LOG_BOOK'
+  );
+}
+
+function parseTabDateScore_(name) {
+  const m = String(name || '').trim().match(/^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})$/);
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  let year = Number(m[3]);
+  if (year < 100) year += 2000;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return year * 10000 + month * 100 + day;
+}
+
+function getOperationalSheets_(ss) {
+  const sheets = ss.getSheets().filter((s) => !isMetaSheet_(s.getName()));
+  const dated = sheets
+    .map((s) => ({ sheet: s, score: parseTabDateScore_(s.getName()) }))
+    .filter((item) => item.score !== null)
+    .sort((a, b) => b.score - a.score);
+  if (dated.length > 0) return dated.map((d) => d.sheet);
+  return sheets;
+}
+
+function resolveTargetSheet_(ss, preferredTitle) {
+  if (preferredTitle) {
+    const exact = ss.getSheetByName(String(preferredTitle).trim());
+    if (exact && !isMetaSheet_(exact.getName())) return exact;
+  }
+  const todayTitle = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd.MM.yy');
+  const todaySheet = ss.getSheetByName(todayTitle);
+  if (todaySheet) return todaySheet;
+
+  const ops = getOperationalSheets_(ss);
+  if (ops.length > 0) return ops[0];
+  return ss.getSheetByName(CONFIG.FALLBACK_LOGBOOK_SHEET);
+}
+
+function detectColumns_(headerRow) {
+  const layout = {
+    headerRowIndex: 0,
+    noCol: 0,
+    noDoCol: 1,
+    noReceiptCol: 2,
+    customerCol: 3,
+    addressCol: 4,
+    koliCol: 5,
+    smtCol: -1,
+    dateCol: 7,
+    rtCol: 8,
+    statusCol: 9,
+  };
+
+  const upper = headerRow.map((h) => String(h || '').trim().toUpperCase());
+  const firstNonEmpty = upper.findIndex((h) => h.length > 0);
+  const offset = firstNonEmpty > 0 ? firstNonEmpty : 0;
+
+  layout.noCol = offset;
+  layout.noDoCol = offset + 1;
+  layout.noReceiptCol = offset + 2;
+  layout.customerCol = offset + 3;
+  layout.addressCol = offset + 4;
+  layout.koliCol = offset + 5;
+  layout.dateCol = offset + 7;
+  layout.rtCol = offset + 8;
+  layout.statusCol = offset + 9;
+
+  for (let c = 0; c < upper.length; c++) {
+    const h = upper[c];
+    if (!h) continue;
+    if (h === 'NO' || h === 'NO.') layout.noCol = c;
+    else if (h.indexOf('NO DO') !== -1 || h.indexOf('NOMOR DO') !== -1) layout.noDoCol = c;
+    else if (h.indexOf('RECEIPT') !== -1) layout.noReceiptCol = c;
+    else if (h.indexOf('CUSTOMER') !== -1) layout.customerCol = c;
+    else if (h.indexOf('ALAMAT') !== -1) layout.addressCol = c;
+    else if (h.indexOf('KOLI') !== -1) layout.koliCol = c;
+    else if (h.indexOf('SMT') !== -1) layout.smtCol = c;
+    else if (h.indexOf('TANGGAL') !== -1 || h.indexOf('PENGIRIMAN') !== -1) layout.dateCol = c;
+    else if (h.indexOf('RT') !== -1 || h.indexOf('REQUEST TRANSPORT') !== -1) layout.rtCol = c;
+    else if (h.indexOf('STATUS') !== -1 || h.indexOf('KETERANGAN') !== -1) layout.statusCol = c;
+  }
+  return layout;
 }
 
 function classifyCityBanten_(address, customerName) {
@@ -79,54 +170,74 @@ function jsonOut_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-/**
- * HTTP GET Web App Endpoint — membaca data LOGBOOK_DATA & USER_AKUN
- */
-function doGet(e) {
-  const ss = getSpreadsheet_();
-  const sheet = ss.getSheetByName(CONFIG.LOGBOOK_SHEET);
-  const usersSheet = ss.getSheetByName(CONFIG.USERS_SHEET);
-
+function readSheetOrders_(sheet) {
   const values = sheet ? sheet.getDataRange().getDisplayValues() : [];
-  const orders = [];
+  if (values.length < 2) return [];
+  const layout = detectColumns_(values[0]);
+  const out = [];
   for (let i = 1; i < values.length; i++) {
     const r = values[i];
-    const offset = String(r[0] || '').trim() === '' ? 1 : 0;
-    const noDo = String(r[offset + 1] || '').trim();
-    const customerName = String(r[offset + 3] || '').trim();
+    const noRaw = String(r[layout.noCol] || '').trim();
+    const noDo = String(r[layout.noDoCol] || '').trim();
+    const customerName = String(r[layout.customerCol] || '').trim();
+    const address = String(r[layout.addressCol] || '').trim();
+    const koliRaw = String(r[layout.koliCol] || '').trim();
     if (!noDo && !customerName) continue;
+    if (!noRaw && !address && !koliRaw && /^U[A-Z0-9]{1,4}\./i.test(noDo)) continue;
 
-    const address = String(r[offset + 4] || '').trim();
-    const noRt = String(r[offset + 8] || '').trim();
-    const rawStatus = String(r[offset + 9] || '').trim() || 'Persiapan Barang';
+    const noRt = String(r[layout.rtCol] || '').trim();
+    const rawStatus = String(r[layout.statusCol] || '').trim() || 'Persiapan Barang';
 
-    orders.push({
+    out.push({
+      sheetTabTitle: sheet.getName(),
       rowIndex: i + 1,
-      no: Number(r[offset]) || orders.length + 1,
+      no: Number(noRaw) || out.length + 1,
       noDo: noDo,
-      noReceipt: String(r[offset + 2] || '').trim() || '-',
+      noReceipt: String(r[layout.noReceiptCol] || '').trim() || '-',
       customerName: customerName,
       address: address,
       cityCategory: classifyCityBanten_(address, customerName),
-      koli: Number(r[offset + 5]) || 1,
-      smtName: String(r[offset + 6] || '').trim() || 'Tim Store Cilegon',
-      deliveryDate: String(r[offset + 7] || '').trim() || '2026-12-01',
+      koli: Number(koliRaw) || 1,
+      smtName: layout.smtCol >= 0 ? String(r[layout.smtCol] || '').trim() || 'Tim Store Cilegon' : 'Tim Store Cilegon',
+      deliveryDate: String(r[layout.dateCol] || '').trim() || sheet.getName(),
       noRt: noRt || '-',
       rawStatus: rawStatus,
       stage: normalizeStage_(rawStatus, noRt),
     });
   }
+  return out;
+}
 
+/**
+ * HTTP GET Web App Endpoint — membaca semua tab tanggal operasional & USER_AKUN
+ */
+function doGet(e) {
+  const ss = getSpreadsheet_();
+  const requestedTab = e && e.parameter && e.parameter.tab ? String(e.parameter.tab) : '';
+  const opsSheets = requestedTab
+    ? [resolveTargetSheet_(ss, requestedTab)].filter(Boolean)
+    : getOperationalSheets_(ss);
+
+  const orders = [];
+  for (let s = 0; s < opsSheets.length; s++) {
+    const sheetOrders = readSheetOrders_(opsSheets[s]);
+    for (let k = 0; k < sheetOrders.length; k++) {
+      orders.push(sheetOrders[k]);
+    }
+  }
+
+  const usersSheet = ss.getSheetByName(CONFIG.USERS_SHEET) || ss.getSheetByName('USER AKUN');
   const userRows = usersSheet ? usersSheet.getDataRange().getDisplayValues() : [];
   const accounts = [];
   for (let u = 0; u < userRows.length; u++) {
     const name = String(userRows[u][0] || '').trim();
-    if (!name) continue;
+    if (!name || name.toUpperCase() === 'NAMA') continue;
     accounts.push({ name: name });
   }
 
   return jsonOut_({
     ok: true,
+    tabs: opsSheets.map((s) => s.getName()),
     orders: orders,
     accounts: accounts,
     generatedAt: new Date().toISOString(),
@@ -134,58 +245,79 @@ function doGet(e) {
 }
 
 /**
- * HTTP POST Web App Endpoint — update status DO / tambah DO / kirim WA
+ * HTTP POST Web App Endpoint — update status DO / tambah DO / kirim WA di tab tanggal dinamis
  */
 function doPost(e) {
   try {
     const payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const action = payload.action || 'updateStatus';
     const ss = getSpreadsheet_();
-    const sheet = ss.getSheetByName(CONFIG.LOGBOOK_SHEET);
-    if (!sheet) return jsonOut_({ ok: false, error: 'Sheet LOGBOOK_DATA tidak ditemukan' });
 
     if (action === 'updateStatus') {
-      const data = sheet.getDataRange().getDisplayValues();
       const targetDo = String(payload.noDo || '').trim();
-      for (let i = 1; i < data.length; i++) {
-        const offset = String(data[i][0] || '').trim() === '' ? 1 : 0;
-        if (String(data[i][offset + 1] || '').trim() === targetDo) {
-          if (payload.noRt !== undefined) {
-            sheet.getRange(i + 1, offset + 9).setValue(payload.noRt);
-          }
-          if (payload.rawStatus) {
-            sheet.getRange(i + 1, offset + 10).setValue(payload.rawStatus);
-          }
-          const waResult = dispatchWhatsAppGateway_({
-            noDo: targetDo,
-            customerName: data[i][offset + 3],
-            address: data[i][offset + 4],
-            status: payload.rawStatus || data[i][offset + 9],
-            phone: payload.phone || '',
-          });
-          return jsonOut_({ ok: true, row: i + 1, whatsapp: waResult });
+      const candidateSheets = [];
+      const primary = resolveTargetSheet_(ss, payload.sheetTabTitle);
+      if (primary) candidateSheets.push(primary);
+      const ops = getOperationalSheets_(ss);
+      for (let s = 0; s < ops.length; s++) {
+        if (!primary || ops[s].getName() !== primary.getName()) {
+          candidateSheets.push(ops[s]);
         }
       }
-      return jsonOut_({ ok: false, error: 'Nomor DO tidak ditemukan di sheet' });
+
+      for (let s = 0; s < candidateSheets.length; s++) {
+        const sheet = candidateSheets[s];
+        const data = sheet.getDataRange().getDisplayValues();
+        if (data.length < 2) continue;
+        const layout = detectColumns_(data[0]);
+        for (let i = 1; i < data.length; i++) {
+          if (String(data[i][layout.noDoCol] || '').trim() === targetDo) {
+            if (payload.noRt !== undefined) {
+              sheet.getRange(i + 1, layout.rtCol + 1).setValue(payload.noRt);
+            }
+            if (payload.rawStatus) {
+              sheet.getRange(i + 1, layout.statusCol + 1).setValue(payload.rawStatus);
+            }
+            const waResult = dispatchWhatsAppGateway_({
+              noDo: targetDo,
+              customerName: data[i][layout.customerCol],
+              address: data[i][layout.addressCol],
+              noRt: payload.noRt !== undefined ? payload.noRt : data[i][layout.rtCol],
+              status: payload.rawStatus || data[i][layout.statusCol],
+              phone: payload.phone || '',
+            });
+            return jsonOut_({ ok: true, sheetTabTitle: sheet.getName(), row: i + 1, whatsapp: waResult });
+          }
+        }
+      }
+      return jsonOut_({ ok: false, error: 'Nomor DO tidak ditemukan di sheet operasional' });
     }
 
     if (action === 'createOrder') {
-      const lastRow = sheet.getLastRow();
-      const nextNo = Math.max(1, lastRow);
-      sheet.appendRow([
-        '',
-        nextNo,
-        payload.noDo || '',
-        payload.noReceipt || '-',
-        payload.customerName || '',
-        payload.address || '',
-        payload.koli || 1,
-        payload.smtName || 'Tim Store Cilegon',
-        payload.deliveryDate || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd'),
-        payload.noRt || '',
-        payload.rawStatus || 'Persiapan Barang',
-      ]);
-      return jsonOut_({ ok: true, created: payload.noDo });
+      const sheet = resolveTargetSheet_(ss, payload.sheetTabTitle);
+      if (!sheet) return jsonOut_({ ok: false, error: 'Tab tanggal operasional tidak ditemukan' });
+
+      const data = sheet.getDataRange().getDisplayValues();
+      const layout = data.length > 0 ? detectColumns_(data[0]) : detectColumns_([]);
+      const width = Math.max(layout.statusCol + 1, 10);
+      const row = new Array(width).fill('');
+      const nextNo = Math.max(1, sheet.getLastRow());
+
+      row[layout.noCol] = nextNo;
+      row[layout.noDoCol] = payload.noDo || '';
+      row[layout.noReceiptCol] = payload.noReceipt || '-';
+      row[layout.customerCol] = payload.customerName || '';
+      row[layout.addressCol] = payload.address || '';
+      row[layout.koliCol] = payload.koli || 1;
+      if (layout.smtCol >= 0) {
+        row[layout.smtCol] = payload.smtName || 'Tim Store Cilegon';
+      }
+      row[layout.dateCol] = payload.deliveryDate || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+      row[layout.rtCol] = payload.noRt || '';
+      row[layout.statusCol] = payload.rawStatus || 'Persiapan Barang';
+
+      sheet.appendRow(row);
+      return jsonOut_({ ok: true, sheetTabTitle: sheet.getName(), created: payload.noDo });
     }
 
     return jsonOut_({ ok: false, error: 'Action tidak dikenal: ' + action });
@@ -195,29 +327,29 @@ function doPost(e) {
 }
 
 /**
- * Installable Trigger: otomatis kirim WhatsApp saat status DO diedit langsung di Google Sheet
+ * Installable Trigger: otomatis kirim WhatsApp saat kolom Status/Keterangan diedit di tab tanggal mana pun
  */
 function onSheetEditAutoWA(e) {
   if (!e || !e.range) return;
   const sheet = e.range.getSheet();
-  if (sheet.getName() !== CONFIG.LOGBOOK_SHEET) return;
+  if (isMetaSheet_(sheet.getName())) return;
 
   const row = e.range.getRow();
   const col = e.range.getColumn();
   if (row <= 1) return;
 
-  // Kolom J (10) atau K (11) adalah kolom KETERANGAN STATUS PENGIRIMAN
-  if (col !== 10 && col !== 11) return;
+  const headerVals = sheet.getRange(1, 1, 1, Math.max(12, sheet.getLastColumn())).getDisplayValues()[0];
+  const layout = detectColumns_(headerVals);
+  if (col !== layout.statusCol + 1) return;
 
-  const rowVals = sheet.getRange(row, 1, 1, 11).getDisplayValues()[0];
-  const offset = String(rowVals[0] || '').trim() === '' ? 1 : 0;
+  const rowVals = sheet.getRange(row, 1, 1, Math.max(12, sheet.getLastColumn())).getDisplayValues()[0];
   const info = {
-    noDo: String(rowVals[offset + 1] || '').trim(),
-    customerName: String(rowVals[offset + 3] || '').trim(),
-    address: String(rowVals[offset + 4] || '').trim(),
-    koli: String(rowVals[offset + 5] || '1').trim(),
-    noRt: String(rowVals[offset + 8] || '-').trim(),
-    status: String(rowVals[offset + 9] || '').trim(),
+    noDo: String(rowVals[layout.noDoCol] || '').trim(),
+    customerName: String(rowVals[layout.customerCol] || '').trim(),
+    address: String(rowVals[layout.addressCol] || '').trim(),
+    koli: String(rowVals[layout.koliCol] || '1').trim(),
+    noRt: String(rowVals[layout.rtCol] || '-').trim(),
+    status: String(rowVals[layout.statusCol] || '').trim(),
     phone: '',
   };
 
@@ -232,12 +364,12 @@ function dispatchWhatsAppGateway_(info) {
 
   const message =
     'Halo Bapak/Ibu *' + info.customerName + '*,\n\n' +
-    'Update Delivery Order ST Cilegon:\n' +
+    'Update Delivery Order Informa Cilegon Center Mall:\n' +
     '• No. DO: *' + info.noDo + '*\n' +
     '• No. RT: ' + (info.noRt || '-') + '\n' +
     '• Status Terbaru: *' + info.status + '*\n' +
     '• Alamat: ' + info.address + '\n\n' +
-    'Terima kasih.\n— ST Cilegon Logistics';
+    'Terima kasih.\n— Informa Cilegon Center Mall Logistics';
 
   let deliveryResult = 'LOGGED_ONLY';
   if (webhookUrl) {

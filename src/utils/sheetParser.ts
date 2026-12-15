@@ -9,6 +9,7 @@ import type {
   DeliveryOrder,
   FleetType,
   OperatorAccount,
+  SheetTabInfo,
   WhatsAppNotification,
 } from '../types/delivery';
 
@@ -51,7 +52,7 @@ export function isUserAccountTab(title: string): boolean {
 }
 
 export function isWaOutboxTab(title: string): boolean {
-  return /^WA[\s_-]*OUTBOX$/i.test(title.trim());
+  return /^WA[\s_-]*OUTBOX(?:[\s_-]*LOG)?$/i.test(title.trim());
 }
 
 export function isExcludedLogBookTab(title: string): boolean {
@@ -260,9 +261,44 @@ export function parseWaOutboxRows(rows: string[][]): WhatsAppNotification[] {
 
 export function buildGoogleSheetCsvUrl(
   gid: string,
+  cacheBust: number = Date.now(),
+  spreadsheetId: string = SHEET_ID
+): string {
+  return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${encodeURIComponent(
+    gid
+  )}&_t=${cacheBust}`;
+}
+
+export function buildGoogleSheetHtmlViewUrl(
+  spreadsheetId: string = SHEET_ID,
   cacheBust: number = Date.now()
 ): string {
-  return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}&_t=${cacheBust}`;
+  return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview?_t=${cacheBust}`;
+}
+
+export function parseHtmlViewSheetTabs(html: string): SheetTabInfo[] {
+  const tabs: SheetTabInfo[] = [];
+  const seen = new Set<string>();
+  const regex =
+    /items\.push\(\{\s*name:\s*"((?:[^"\\]|\\.)*)"[^}]*?gid:\s*"([^"]+)"/g;
+  for (const match of html.matchAll(regex)) {
+    const rawName = match[1]
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\')
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+        String.fromCharCode(Number.parseInt(hex, 16))
+      )
+      .trim();
+    const gid = match[2].trim();
+    const numId = Number.parseInt(gid, 10);
+    if (!rawName || !gid || seen.has(gid)) continue;
+    seen.add(gid);
+    tabs.push({
+      sheetId: Number.isFinite(numId) ? numId : tabs.length + 1,
+      title: rawName,
+    });
+  }
+  return tabs;
 }
 
 export function computeOrdersSignature(orders: DeliveryOrder[]): string {
@@ -713,9 +749,14 @@ function detectSheetColumnLayout(rows: string[][]): {
     leadingOffset + 4
   );
   const koliCol = findCol(['KOLI', 'QTY'], leadingOffset + 5);
-  const smtCol = findCol(['NAMA SMT', 'SMT'], leadingOffset + 6);
+  const explicitSmtIdx = header.findIndex((cell) =>
+    ['NAMA SMT', 'SMT'].some((p) => cell.includes(p))
+  );
+  const hasHariCol = header.some((cell) => cell === 'HARI' || cell === 'DAY');
+  const smtCol =
+    explicitSmtIdx >= 0 ? explicitSmtIdx : hasHariCol ? -1 : leadingOffset + 6;
   const dateCol = findCol(
-    ['TANGGAL PENGIRIMAN', 'TANGGAL', 'TGL'],
+    ['TANGGAL PENGIRIMAN', 'PENGIRIMAN', 'TANGGAL', 'TGL'],
     leadingOffset + 7
   );
   const noRtCol = findCol(
@@ -723,7 +764,7 @@ function detectSheetColumnLayout(rows: string[][]): {
     leadingOffset + 8
   );
   const statusCol = findCol(
-    ['KETERANGAN STATUS', 'STATUS PENGIRIMAN', 'STATUS'],
+    ['KETERANGAN STATUS', 'STATUS PENGIRIMAN', 'KETERANGAN', 'STATUS'],
     leadingOffset + 9
   );
 
@@ -796,7 +837,9 @@ export function buildAppendRowValues(
   row[l.customerCol] = payload.customerName;
   row[l.addressCol] = payload.address;
   row[l.koliCol] = String(payload.koli);
-  row[l.smtCol] = payload.smtName || 'Tim Store Cilegon';
+  if (l.smtCol >= 0) {
+    row[l.smtCol] = payload.smtName || 'Tim Store Cilegon';
+  }
   row[l.dateCol] = payload.deliveryDate;
   row[l.noRtCol] = payload.noRt || '';
   row[l.statusCol] = payload.statusLabel;
@@ -805,7 +848,8 @@ export function buildAppendRowValues(
 
 export function parseLogbookRowsWithMeta(
   rows: string[][],
-  defaultDeliveryDate = '2026-12-01'
+  defaultDeliveryDate = '2026-12-01',
+  sheetMeta?: { tabTitle?: string; gid?: string }
 ): {
   orders: DeliveryOrder[];
   layout: SheetColumnLayout;
@@ -815,6 +859,9 @@ export function parseLogbookRowsWithMeta(
     return { orders: [], layout };
   }
 
+  const tabSlug = sheetMeta?.tabTitle
+    ? sheetMeta.tabTitle.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)
+    : '';
   const orders: DeliveryOrder[] = [];
 
   for (let i = startRow; i < rows.length; i++) {
@@ -827,7 +874,9 @@ export function parseLogbookRowsWithMeta(
     const customerName = (r[layout.customerCol] ?? '').trim();
     const address = (r[layout.addressCol] ?? '').trim();
     const koliRaw = (r[layout.koliCol] ?? '').trim();
-    const smtName = (r[layout.smtCol] ?? '').trim() || 'Tim Store Cilegon';
+    const smtName =
+      (layout.smtCol >= 0 ? (r[layout.smtCol] ?? '').trim() : '') ||
+      'Tim Store Cilegon';
     const deliveryDate = normalizeDeliveryDateCell(
       r[layout.dateCol] ?? '',
       defaultDeliveryDate
@@ -836,6 +885,9 @@ export function parseLogbookRowsWithMeta(
     const rawStatus = (r[layout.statusCol] ?? '').trim() || 'Persiapan Barang';
 
     if (!noDo && !customerName) continue;
+    if (!noRaw && !address && !koliRaw && /^U[A-Z0-9]{1,4}\./i.test(noDo)) {
+      continue;
+    }
 
     const no = Number.parseInt(noRaw, 10) || orders.length + 1;
     const koliParsed = Number.parseInt(koliRaw, 10);
@@ -849,7 +901,10 @@ export function parseLogbookRowsWithMeta(
     const { stage, health, fleetType } = normalizeDoStatus(rawStatus, noRt);
     const geo = geocodeAddressBanten(address, customerName, no);
 
-    const id = `do-${no}-${noDo.replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || i}`;
+    const doSlug = noDo.replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || String(i);
+    const id = tabSlug
+      ? `do-${tabSlug}-${i}-${doSlug}`
+      : `do-${no}-${doSlug}`;
     const timeline: DeliveryOrder['timeline'] = [
       {
         stage: 'persiapan',
@@ -918,6 +973,8 @@ export function parseLogbookRowsWithMeta(
       updatedAt: `${deliveryDate}T09:00:00`,
       timeline,
       sheetRowNumber: i + 1,
+      sheetTabTitle: sheetMeta?.tabTitle,
+      sheetGid: sheetMeta?.gid,
       statusColLetter: layout.statusColLetter,
       rtColLetter: layout.rtColLetter,
     });
@@ -928,16 +985,18 @@ export function parseLogbookRowsWithMeta(
 
 export function parseLogbookRows(
   rows: string[][],
-  defaultDeliveryDate = '2026-12-01'
+  defaultDeliveryDate = '2026-12-01',
+  sheetMeta?: { tabTitle?: string; gid?: string }
 ): DeliveryOrder[] {
-  return parseLogbookRowsWithMeta(rows, defaultDeliveryDate).orders;
+  return parseLogbookRowsWithMeta(rows, defaultDeliveryDate, sheetMeta).orders;
 }
 
 export function parseLogbookCsv(
   csvText: string,
-  defaultDeliveryDate = '2026-12-01'
+  defaultDeliveryDate = '2026-12-01',
+  sheetMeta?: { tabTitle?: string; gid?: string }
 ): DeliveryOrder[] {
-  return parseLogbookRows(parseCsvRows(csvText), defaultDeliveryDate);
+  return parseLogbookRows(parseCsvRows(csvText), defaultDeliveryDate, sheetMeta);
 }
 
 export function getNextStage(current: DOStage): DOStage {

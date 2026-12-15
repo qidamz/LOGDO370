@@ -49,6 +49,9 @@ interface DashboardOSProps {
   activePeriod: ActiveSheetPeriod;
   operationalTabs?: SheetTabInfo[];
   onSelectTab?: (tabTitle: string) => void;
+  dataScope?: 'all' | 'tab';
+  onDataScopeChange?: (scope: 'all' | 'tab') => void;
+  totalAllDo?: number;
   accounts: Array<{ name: string; role: string }>;
   activeOperator: string;
   onSwitchOperator: (name: string) => void;
@@ -103,6 +106,9 @@ export function DashboardOS({
   activePeriod,
   operationalTabs = [],
   onSelectTab,
+  dataScope = 'all',
+  onDataScopeChange,
+  totalAllDo,
   accounts,
   activeOperator,
   onSwitchOperator,
@@ -226,14 +232,50 @@ export function DashboardOS({
           </div>
         </div>
 
-        {/* Right Controls: Operational Date Sheet Switcher + Drive Sheet Picker + Live Sync */}
+        {/* Right Controls: Resume Semua vs Per Tab + Operational Date Sheet Switcher + Live Sync */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onDataScopeChange && (
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#09121A] border border-white/15">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectDay(null);
+                  onDataScopeChange('all');
+                }}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  dataScope === 'all'
+                    ? 'bg-[#13447C] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Resume Semua ({totalAllDo ?? orders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectDay(null);
+                  onDataScopeChange('tab');
+                }}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  dataScope === 'tab'
+                    ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Per Tab
+              </button>
+            </div>
+          )}
+
           {operationalTabs.length > 1 && onSelectTab && (
             <select
               aria-label="Pilih Tab Tanggal Sheet Aktif"
               value={activeTabTitle ?? ''}
               onChange={(e) => {
-                if (e.target.value) onSelectTab(e.target.value);
+                if (e.target.value) {
+                  onDataScopeChange?.('tab');
+                  onSelectTab(e.target.value);
+                }
               }}
               className="px-2.5 py-1.5 text-xs font-mono rounded-xl bg-[#09121A] border border-white/15 text-sky-200 focus:outline-none focus:border-sky-400 cursor-pointer max-w-[155px]"
             >
@@ -472,6 +514,7 @@ export function DashboardOS({
                       selectedDay={selectedDay}
                       onSelectDay={onSelectDay}
                       activePeriod={activePeriod}
+                      dataScope={dataScope}
                     />
                   </div>
                 </div>
@@ -484,6 +527,10 @@ export function DashboardOS({
                   selectedDay={selectedDay}
                   onSelectDay={onSelectDay}
                   activePeriod={activePeriod}
+                  dataScope={dataScope}
+                  onDataScopeChange={onDataScopeChange}
+                  activeTabTitle={activeTabTitle}
+                  totalAllDo={totalAllDo}
                 />
                 <ActiveTaskCard
                   order={activeOrder}
