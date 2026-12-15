@@ -10,15 +10,17 @@ import type {
   WhatsAppRules,
 } from '../src/types/delivery';
 import {
+  LOGBOOK_GID,
+  SHEET_ID,
+  USER_AKUN_GID,
+  buildGoogleSheetCsvUrl,
   buildWaMeUrl,
   buildWhatsAppMessage,
   parseLogbookCsv,
   parseUserAccounts,
 } from '../src/utils/sheetParser';
 
-export const SHEET_ID = '13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM';
-export const LOGBOOK_GID = '2031344989';
-export const USER_AKUN_GID = '1904110207';
+export { SHEET_ID, LOGBOOK_GID, USER_AKUN_GID };
 
 export type ApiRequest = IncomingMessage & {
   body?: unknown;
@@ -58,7 +60,7 @@ export const DEFAULT_RULES: WhatsAppRules = {
   onDalamPengiriman: true,
   onDiterima: true,
   webhookUrl: process.env.WHATSAPP_WEBHOOK_URL || '',
-  senderName: 'ST Cilegon Logistics',
+  senderName: 'Informa Cilegon Center Mall',
   autoOpenWa: false,
 };
 
@@ -69,6 +71,56 @@ export function loadSeed(): { orders: DeliveryOrder[]; accounts: OperatorAccount
     orders: parseLogbookCsv(seedData.logbookCsv),
     accounts: parseUserAccounts(seedData.usersCsv),
   };
+}
+
+export async function fetchLiveSheetSnapshot(): Promise<{
+  orders: DeliveryOrder[];
+  accounts: OperatorAccount[];
+  syncSource: 'google-sheets-live' | 'sheet-snapshot';
+  lastSyncedAt: string;
+  warning?: string;
+}> {
+  const seed = loadSeed();
+  const bust = Date.now();
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    const [logbookRes, usersRes] = await Promise.all([
+      fetch(buildGoogleSheetCsvUrl(LOGBOOK_GID, bust), {
+        cache: 'no-store',
+        signal: controller.signal,
+      }),
+      fetch(buildGoogleSheetCsvUrl(USER_AKUN_GID, bust), {
+        cache: 'no-store',
+        signal: controller.signal,
+      }),
+    ]);
+    clearTimeout(timer);
+
+    if (!logbookRes.ok) {
+      throw new Error(`Sheet HTTP ${logbookRes.status}`);
+    }
+
+    const parsedOrders = parseLogbookCsv(await logbookRes.text());
+    const parsedAccounts = usersRes.ok
+      ? parseUserAccounts(await usersRes.text())
+      : seed.accounts;
+
+    return {
+      orders: parsedOrders.length > 0 ? parsedOrders : seed.orders,
+      accounts: parsedAccounts.length > 0 ? parsedAccounts : seed.accounts,
+      syncSource: 'google-sheets-live',
+      lastSyncedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    return {
+      orders: seed.orders,
+      accounts: seed.accounts,
+      syncSource: 'sheet-snapshot',
+      lastSyncedAt: new Date().toISOString(),
+      warning: err instanceof Error ? err.message : 'Sync fallback to snapshot',
+    };
+  }
 }
 
 export function loadOverlay(): PersistedOverlay {

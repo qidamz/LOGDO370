@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildGoogleSheetCsvUrl,
   buildWaMeUrl,
   buildWhatsAppMessage,
   classifyAddressCity,
   computeCityContributions,
   computeDashboardStats,
+  computeOrdersSignature,
   geocodeAddressBanten,
   getNextStage,
   normalizeDoStatus,
@@ -146,4 +148,12 @@ test('WhatsApp message and phone normalization produce valid wa.me links', () =>
   assert.match(msg, /F2\.XK\.000576/);
   const url = buildWaMeUrl(sampleOrder.phone, msg);
   assert.ok(url.startsWith('https://wa.me/6281234567890?text='));
+
+  const liveUrl = buildGoogleSheetCsvUrl('2031344989', 12345);
+  assert.ok(liveUrl.includes('13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM'));
+  assert.ok(liveUrl.endsWith('&_t=12345'));
+
+  const sig1 = computeOrdersSignature([sampleOrder]);
+  const sig2 = computeOrdersSignature([{ ...sampleOrder, stage: 'diterima' }]);
+  assert.notEqual(sig1, sig2);
 });

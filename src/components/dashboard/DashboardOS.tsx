@@ -97,6 +97,7 @@ export function DashboardOS({
   selectedDay,
   onSelectDay,
   syncSource,
+  lastSyncedAt,
   syncing,
   onSyncSheet,
   onAdvanceStage,
@@ -180,7 +181,7 @@ export function DashboardOS({
             <span>Kembali ke 3D</span>
           </button>
           <span className="text-base font-display font-bold tracking-tight text-white whitespace-nowrap">
-            Cilegon DO OS
+            Informa Cilegon DO OS
           </span>
         </div>
 
@@ -199,12 +200,13 @@ export function DashboardOS({
           </div>
         </div>
 
-        {/* Right Controls: Google Sheet Sync + Operator Profile */}
+        {/* Right Controls: Real-time Google Sheet Sync + Operator Profile */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onSyncSheet}
             disabled={syncing}
+            title={`Auto-update setiap 15 detik · Terakhir ${new Date(lastSyncedAt).toLocaleTimeString('id-ID')}`}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-sky-400 ${syncing ? 'animate-spin' : ''}`} />
@@ -212,7 +214,7 @@ export function DashboardOS({
               {syncing
                 ? 'Menyinkronkan...'
                 : syncSource === 'google-sheets-live'
-                  ? 'Sheet Live'
+                  ? 'Live Google Sheet'
                   : 'Sync Google Sheet'}
             </span>
           </button>

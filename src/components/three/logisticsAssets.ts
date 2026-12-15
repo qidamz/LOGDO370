@@ -1,34 +1,252 @@
 import * as THREE from 'three';
 
-export function createTruckLiveryTexture(
-  label = 'ST CILEGON',
-  sublabel = 'DELIVERY ORDER',
-  bgColor = '#13447C',
-  textColor = '#FFFFFF'
+function drawInformaWordmark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  fontSize: number,
+  darkBg = true
+) {
+  ctx.save();
+  ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
+  ctx.textBaseline = 'middle';
+
+  const letters = ['i', 'n', 'f', 'o', 'r', 'm', 'a'];
+  const colors = darkBg
+    ? ['#FFFFFF', '#FFFFFF', '#FBBF24', '#FFFFFF', '#FFFFFF', '#FFFFFF', '#FFFFFF']
+    : ['#13447C', '#13447C', '#F59E0B', '#13447C', '#13447C', '#13447C', '#13447C'];
+
+  let cursorX = x;
+  for (let i = 0; i < letters.length; i++) {
+    const ch = letters[i];
+    ctx.fillStyle = colors[i];
+    ctx.fillText(ch, cursorX, y);
+    const w = ctx.measureText(ch).width;
+    if (ch === 'i') {
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath();
+      ctx.arc(cursorX + w * 0.45, y - fontSize * 0.42, fontSize * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (ch === 'o') {
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = Math.max(2, fontSize * 0.08);
+      ctx.beginPath();
+      ctx.arc(cursorX + w * 0.5, y + fontSize * 0.04, fontSize * 0.24, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    cursorX += w * 0.96;
+  }
+  ctx.restore();
+}
+
+/**
+ * Generates the signature Foto-1 INFORMA Container Wrap texture (bedroom + dining room +
+ * #13447C diagonal brand corner + Informa Cilegon Center Mall badge).
+ * `side: 'right'` keeps furniture near +Z (cab) and navy block near -Z (rear) on +X faces;
+ * `side: 'left'` mirrors layout cleanly without flipping text on -X faces.
+ */
+export function createInformaContainerWrapTexture(
+  side: 'right' | 'left' = 'right'
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = 768;
+  canvas.height = 288;
+  const ctx = canvas.getContext('2d');
+
+  const drawGraphic = (photoImg?: HTMLImageElement) => {
+    if (!ctx) return;
+    const W = canvas.width;
+    const H = canvas.height;
+
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle interior furniture showcase fallback matching Foto 1
+    if (photoImg) {
+      // Crop exact container mural from Foto 1 (504x608 -> container bounds x: 92..424, y: 204..304)
+      const sx = Math.round(photoImg.width * 0.184);
+      const sy = Math.round(photoImg.height * 0.336);
+      const sw = Math.round(photoImg.width * 0.655);
+      const sh = Math.round(photoImg.height * 0.168);
+
+      if (side === 'right') {
+        ctx.drawImage(photoImg, sx, sy, sw, sh, 0, 0, W, H);
+      } else {
+        // Draw lifestyle left-half mirrored horizontally to stay adjacent to cab (+Z),
+        // then cleanly overpaint the right-side text brand panel un-mirrored on left!
+        ctx.save();
+        ctx.translate(W, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(photoImg, sx, sy, sw, sh, 0, 0, W, H);
+        ctx.restore();
+
+        // Repaint left brand corner un-mirrored so "informa" never mirrors
+        ctx.fillStyle = '#13447C';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(W * 0.37, 0);
+        ctx.lineTo(W * 0.25, H * 0.56);
+        ctx.lineTo(0, H * 0.56);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.moveTo(0, H * 0.54);
+        ctx.lineTo(W * 0.32, H * 0.54);
+        ctx.lineTo(W * 0.28, H);
+        ctx.lineTo(0, H);
+        ctx.closePath();
+        ctx.fill();
+
+        drawInformaWordmark(ctx, 22, 62, 42, true);
+        ctx.fillStyle = '#E0F2FE';
+        ctx.font = '700 13px "Plus Jakarta Sans", Arial, sans-serif';
+        ctx.fillText('FURNISHINGS WITH STYLE', 24, 96);
+
+        ctx.fillStyle = '#13447C';
+        ctx.font = '800 15px "Plus Jakarta Sans", Arial, sans-serif';
+        ctx.fillText('CILEGON CENTER MALL', 22, 188);
+        ctx.fillStyle = '#0284C7';
+        ctx.fillRect(22, 206, 156, 28);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 13px "JetBrains Mono", monospace';
+        ctx.fillText('DELIVERY STORE', 34, 224);
+      }
+    } else {
+      // Crisp immediate procedural render matching Foto 1 before JPEG finishes decoding
+      const furnX = side === 'right' ? 0 : W * 0.32;
+      const furnW = W * 0.68;
+
+      // Bedroom panel
+      const g1 = ctx.createLinearGradient(furnX, 0, furnX + furnW * 0.45, H);
+      g1.addColorStop(0, '#E2D9CE');
+      g1.addColorStop(1, '#B89F86');
+      ctx.fillStyle = g1;
+      ctx.fillRect(furnX, 0, furnW * 0.46, H);
+      // Warm bed silhouette
+      ctx.fillStyle = '#7C4A2D';
+      ctx.fillRect(furnX + furnW * 0.12, H * 0.5, furnW * 0.24, H * 0.28);
+      ctx.fillStyle = '#F5EFE6';
+      ctx.fillRect(furnX + furnW * 0.14, H * 0.53, furnW * 0.2, H * 0.15);
+
+      // Dining room bright panel
+      const dX = furnX + furnW * 0.46;
+      const g2 = ctx.createLinearGradient(dX, 0, dX + furnW * 0.54, H);
+      g2.addColorStop(0, '#F1F5F9');
+      g2.addColorStop(1, '#E2E8F0');
+      ctx.fillStyle = g2;
+      ctx.fillRect(dX, 0, furnW * 0.54, H);
+      ctx.fillStyle = '#D6C7B2';
+      ctx.fillRect(dX + 20, H * 0.72, furnW * 0.44, H * 0.28);
+      ctx.fillStyle = '#5C3A21';
+      ctx.fillRect(dX + 38, H * 0.52, furnW * 0.3, 14);
+      ctx.fillRect(dX + 48, H * 0.52, 8, 56);
+      ctx.fillRect(dX + furnW * 0.26, H * 0.52, 8, 56);
+
+      // Diagonal #13447C brand corner
+      if (side === 'right') {
+        ctx.fillStyle = '#13447C';
+        ctx.beginPath();
+        ctx.moveTo(W * 0.62, 0);
+        ctx.lineTo(W, 0);
+        ctx.lineTo(W, H * 0.58);
+        ctx.lineTo(W * 0.75, H * 0.58);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.moveTo(W * 0.68, H * 0.54);
+        ctx.lineTo(W, H * 0.54);
+        ctx.lineTo(W, H);
+        ctx.lineTo(W * 0.72, H);
+        ctx.closePath();
+        ctx.fill();
+
+        drawInformaWordmark(ctx, W * 0.72, 62, 42, true);
+        ctx.fillStyle = '#E0F2FE';
+        ctx.font = '700 12px "Plus Jakarta Sans", Arial, sans-serif';
+        ctx.fillText('FURNISHINGS WITH STYLE', W * 0.73, 96);
+
+        ctx.fillStyle = '#13447C';
+        ctx.font = '800 14px "Plus Jakarta Sans", Arial, sans-serif';
+        ctx.fillText('CILEGON CENTER MALL', W * 0.73, 188);
+      }
+    }
+
+    // Crisp bottom store strip & subtle roof edge
+    ctx.fillStyle = '#13447C';
+    ctx.fillRect(0, 0, W, 8);
+    ctx.fillRect(0, H - 10, W, 10);
+
+    if (side === 'right' && photoImg) {
+      ctx.fillStyle = 'rgba(19, 68, 124, 0.94)';
+      ctx.fillRect(W * 0.68, H - 40, W * 0.31, 26);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 12px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.fillText('CILEGON CENTER MALL', W * 0.695, H - 23);
+    }
+  };
+
+  drawGraphic();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      drawGraphic(img);
+      tex.needsUpdate = true;
+    };
+    img.src = '/assets/aistudio/images__16__0a1817c8.jpeg';
+  }
+
+  return tex;
+}
+
+/**
+ * Generates crisp illuminated INFORMA / INFORMA ELECTRONICS architectural fascia signage
+ * matching Foto 2 & Foto 4.
+ */
+export function createInformaFasciaTexture(
+  subtitle = 'CILEGON CENTER MALL',
+  withElectronics = false
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 160;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = bgColor;
-    ctx.fillRect(0, 0, 512, 192);
+    ctx.fillStyle = '#13447C';
+    ctx.fillRect(0, 0, 768, 160);
 
-    // Subtle crisp cyan-blue logistics accent stripe
-    ctx.fillStyle = '#38BDF8';
-    ctx.fillRect(0, 148, 512, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(0, 146, 768, 14);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(0, 160, 512, 32);
+    drawInformaWordmark(ctx, 36, 66, 62, true);
 
-    ctx.fillStyle = textColor;
-    ctx.font = 'bold 54px "Plus Jakarta Sans", Arial, sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 38, 80);
+    if (withElectronics) {
+      ctx.fillStyle = '#EA580C';
+      ctx.fillRect(36, 108, 224, 28);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 16px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.fillText('ELECTRONICS', 56, 127);
 
-    ctx.fillStyle = 'rgba(224,242,254,0.9)';
-    ctx.font = '600 22px "JetBrains Mono", monospace';
-    ctx.fillText(sublabel, 40, 124);
+      ctx.fillStyle = '#E0F2FE';
+      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.fillText(subtitle, 282, 127);
+    } else {
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(36, 114, 10, 20);
+      ctx.fillStyle = '#E0F2FE';
+      ctx.font = '700 20px "JetBrains Mono", monospace';
+      ctx.fillText(subtitle, 58, 129);
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -36,33 +254,132 @@ export function createTruckLiveryTexture(
   return tex;
 }
 
+/**
+ * Generates upper glass curtain-wall promo billboards matching Foto 2 & Foto 4.
+ */
+export function createInformaBillboardTexture(variant: 0 | 1): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 224;
+  const ctx = canvas.getContext('2d');
+
+  const drawFallback = (photoImg?: HTMLImageElement) => {
+    if (!ctx) return;
+    if (photoImg) {
+      // Crop exact promo banners from Foto 2/4 (495x619)
+      if (variant === 0) {
+        ctx.drawImage(
+          photoImg,
+          Math.round(photoImg.width * 0.515),
+          Math.round(photoImg.height * 0.472),
+          Math.round(photoImg.width * 0.272),
+          Math.round(photoImg.height * 0.132),
+          0,
+          0,
+          384,
+          224
+        );
+      } else {
+        ctx.drawImage(
+          photoImg,
+          Math.round(photoImg.width * 0.855),
+          Math.round(photoImg.height * 0.433),
+          Math.round(photoImg.width * 0.145),
+          Math.round(photoImg.height * 0.128),
+          0,
+          0,
+          384,
+          224
+        );
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(3, 3, 378, 218);
+      return;
+    }
+
+    const g = ctx.createLinearGradient(0, 0, 384, 224);
+    if (variant === 0) {
+      g.addColorStop(0, '#E2E8F0');
+      g.addColorStop(1, '#CBD5E1');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 384, 224);
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillRect(0, 0, 128, 86);
+      ctx.fillStyle = '#D97706';
+      ctx.fillRect(212, 118, 120, 48);
+      ctx.fillStyle = '#13447C';
+      ctx.font = '800 22px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.fillText('INFORMA LIVING', 24, 194);
+    } else {
+      g.addColorStop(0, '#F8FAFC');
+      g.addColorStop(1, '#E2E8F0');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 384, 224);
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath();
+      ctx.arc(96, 110, 36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#13447C';
+      ctx.font = '800 22px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.fillText('CILEGON CENTER', 152, 116);
+    }
+  };
+
+  drawFallback();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      drawFallback(img);
+      tex.needsUpdate = true;
+    };
+    img.src = '/assets/aistudio/images__23__b8f3781b.jpeg';
+  }
+
+  return tex;
+}
+
+/**
+ * Multi-lane dark city arterial road texture with crisp white dashed divider and shoulder lines
+ * matching Foto 3's clean city avenues.
+ */
 export function createRoadStripeTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#94A3B8';
+    ctx.fillStyle = '#475569';
     ctx.fillRect(0, 0, 256, 256);
 
-    // Subtle asphalt grain
-    ctx.fillStyle = 'rgba(15,23,42,0.12)';
+    // Subtle urban asphalt texture grain
+    ctx.fillStyle = 'rgba(15,23,42,0.16)';
     for (let i = 0; i < 420; i++) {
       const x = (i * 73) % 256;
       const y = (i * 137) % 256;
       ctx.fillRect(x, y, 2, 2);
     }
 
-    // Center dashed lane line
+    // Crisp outer shoulder lines
+    ctx.fillStyle = 'rgba(248,250,252,0.72)';
+    ctx.fillRect(10, 0, 6, 256);
+    ctx.fillRect(240, 0, 6, 256);
+
+    // Center dashed arterial lane markings
     ctx.fillStyle = '#F8FAFC';
-    ctx.fillRect(122, 18, 12, 86);
-    ctx.fillRect(122, 146, 12, 86);
+    ctx.fillRect(123, 18, 10, 86);
+    ctx.fillRect(123, 146, 10, 86);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 14);
+  tex.repeat.set(1, 20);
   tex.needsUpdate = true;
   return tex;
 }
@@ -115,8 +432,6 @@ export function createHeadlightBeamTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Cone UV runs vertically from tip (y=0 in canvas top/bottom) along length.
-    // Smooth gradient from bright emitter to soft transparent fade at far distance.
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
     grad.addColorStop(0.35, 'rgba(254, 240, 138, 0.42)');
@@ -137,9 +452,15 @@ export interface SharedLogisticsMaterials {
   whitePaint: THREE.MeshStandardMaterial;
   slateMetal: THREE.MeshStandardMaterial;
   darkChassis: THREE.MeshStandardMaterial;
+  charcoalRoof: THREE.MeshStandardMaterial;
+  warmWood: THREE.MeshStandardMaterial;
+  carSilver: THREE.MeshPhysicalMaterial;
+  carDarkBlue: THREE.MeshPhysicalMaterial;
   tireRubber: THREE.MeshStandardMaterial;
-  wheelRim: THREE.MeshStandardMaterial;
+  wheelRimBlue: THREE.MeshStandardMaterial;
+  wheelRimChrome: THREE.MeshStandardMaterial;
   windshieldGlass: THREE.MeshPhysicalMaterial;
+  curtainGlass: THREE.MeshPhysicalMaterial;
   headlightGlow: THREE.MeshStandardMaterial;
   taillightGlow: THREE.MeshStandardMaterial;
   headlightBeam: THREE.MeshBasicMaterial;
@@ -151,6 +472,7 @@ export interface SharedLogisticsMaterials {
   roadMat: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
   wallLight: THREE.MeshStandardMaterial;
+  safetyYellow: THREE.MeshStandardMaterial;
   rackOrange: THREE.MeshStandardMaterial;
   woodPallet: THREE.MeshStandardMaterial;
   cardboard: THREE.MeshStandardMaterial;
@@ -175,41 +497,67 @@ export function createSharedMaterials(
   return {
     fleetNavyPaint: new THREE.MeshPhysicalMaterial({
       color: 0x13447c,
-      roughness: 0.26,
+      roughness: 0.24,
       metalness: 0.22,
       clearcoat: 0.85,
       clearcoatRoughness: 0.16,
     }),
     accentCrimsonPaint: new THREE.MeshPhysicalMaterial({
-      color: 0x1d4ed8,
-      roughness: 0.34,
-      metalness: 0.25,
-      clearcoat: 0.6,
-      clearcoatRoughness: 0.22,
+      color: 0xea580c,
+      roughness: 0.36,
+      metalness: 0.18,
+      clearcoat: 0.5,
     }),
     whitePaint: new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
-      roughness: 0.48,
-      metalness: 0.08,
+      roughness: 0.45,
+      metalness: 0.06,
     }),
     slateMetal: new THREE.MeshStandardMaterial({
       color: 0x334155,
       roughness: 0.36,
-      metalness: 0.72,
+      metalness: 0.65,
     }),
     darkChassis: new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       roughness: 0.72,
-      metalness: 0.35,
+      metalness: 0.3,
+    }),
+    charcoalRoof: new THREE.MeshStandardMaterial({
+      color: 0x2d3748,
+      roughness: 0.78,
+      metalness: 0.12,
+    }),
+    warmWood: new THREE.MeshStandardMaterial({
+      color: 0x9c6644,
+      roughness: 0.72,
+      metalness: 0.04,
+    }),
+    carSilver: new THREE.MeshPhysicalMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.22,
+      metalness: 0.65,
+      clearcoat: 0.9,
+    }),
+    carDarkBlue: new THREE.MeshPhysicalMaterial({
+      color: 0x13447c,
+      roughness: 0.22,
+      metalness: 0.45,
+      clearcoat: 0.9,
     }),
     tireRubber: new THREE.MeshStandardMaterial({
       color: 0x171717,
       roughness: 0.9,
       metalness: 0.04,
     }),
-    wheelRim: new THREE.MeshStandardMaterial({
-      color: 0xd1d5db,
-      roughness: 0.22,
+    wheelRimBlue: new THREE.MeshStandardMaterial({
+      color: 0x13447c,
+      roughness: 0.28,
+      metalness: 0.65,
+    }),
+    wheelRimChrome: new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.2,
       metalness: 0.88,
     }),
     windshieldGlass: new THREE.MeshPhysicalMaterial({
@@ -218,6 +566,14 @@ export function createSharedMaterials(
       metalness: 0.24,
       clearcoat: 1.0,
       opacity: 0.88,
+      transparent: true,
+    }),
+    curtainGlass: new THREE.MeshPhysicalMaterial({
+      color: 0x93c5fd,
+      roughness: 0.14,
+      metalness: 0.2,
+      clearcoat: 0.95,
+      opacity: 0.56,
       transparent: true,
     }),
     headlightGlow: new THREE.MeshStandardMaterial({
@@ -258,25 +614,25 @@ export function createSharedMaterials(
     windowGlow: new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       emissive: 0xfbbf24,
-      emissiveIntensity: 0.05,
+      emissiveIntensity: 0.08,
       roughness: 0.18,
       metalness: 0.35,
     }),
     beaconGlow: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
-      emissiveIntensity: 0.3,
+      emissiveIntensity: 0.35,
       roughness: 0.2,
     }),
     groundMat: new THREE.MeshStandardMaterial({
-      color: 0xe6eae5,
+      color: 0xdbe6d5,
       roughness: 0.94,
       metalness: 0.0,
     }),
     roadMat: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: roadTex,
-      roughness: 0.82,
+      roughness: 0.84,
       metalness: 0.04,
     }),
     concrete: new THREE.MeshStandardMaterial({
@@ -285,9 +641,13 @@ export function createSharedMaterials(
       metalness: 0.03,
     }),
     wallLight: new THREE.MeshStandardMaterial({
-      color: 0xf1f5f9,
+      color: 0xf4f6f9,
       roughness: 0.72,
       metalness: 0.04,
+    }),
+    safetyYellow: new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.55,
     }),
     rackOrange: new THREE.MeshStandardMaterial({
       color: 0xea580c,
@@ -326,7 +686,7 @@ export function createSharedMaterials(
       metalness: 0.0,
     }),
     foliageDark: new THREE.MeshStandardMaterial({
-      color: 0x558b2f,
+      color: 0x4b7f2c,
       roughness: 0.85,
       metalness: 0.0,
     }),
@@ -345,138 +705,741 @@ export function createSharedMaterials(
 }
 
 /**
- * Builds a composite 12-part delivery truck pivoted at bottom-center (y = 0)
- * using corporate navy #13447C fleet livery + headlight beams & taillights.
+ * Builds the Foto-1 INFORMA Cilegon Center Mall delivery truck:
+ * - White cab with #13447C upper aero fairing
+ * - Full-wrap bedroom/dining/INFORMA container box on both left & right sides
+ * - #13447C blue wheel hubs with chrome lug rings
+ * - Feathered night headlight cones & taillights
  */
 export function buildDeliveryTruck(
   mats: SharedLogisticsMaterials,
   variant: 'store-navy' | 'sewa-white' = 'store-navy',
-  liveryTex?: THREE.Texture
+  wrapTexRight?: THREE.Texture,
+  wrapTexLeft?: THREE.Texture
 ): THREE.Group {
   const truck = new THREE.Group();
 
   // 1. Chassis frame
-  const chassisGeo = new THREE.BoxGeometry(1.55, 0.22, 5.4);
-  const chassis = new THREE.Mesh(chassisGeo, mats.darkChassis);
+  const chassis = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 0.22, 5.55),
+    mats.darkChassis
+  );
   chassis.position.set(0, 0.42, 0);
   chassis.castShadow = true;
   truck.add(chassis);
 
-  // 2. Cargo Box (primary silhouette)
-  const boxMat =
-    variant === 'store-navy'
-      ? liveryTex
-        ? new THREE.MeshPhysicalMaterial({
-            color: 0xffffff,
-            map: liveryTex,
-            roughness: 0.32,
-            metalness: 0.18,
-            clearcoat: 0.65,
-            clearcoatRoughness: 0.18,
-          })
-        : mats.fleetNavyPaint
-      : mats.whitePaint;
+  // 2. Cargo Box with multi-material UV faces matching Foto 1
+  const boxGeo = new THREE.BoxGeometry(1.8, 1.76, 4.05);
+  let cargoMaterials: THREE.Material | THREE.Material[];
+  if (variant === 'store-navy' && wrapTexRight && wrapTexLeft) {
+    const rightMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: wrapTexRight,
+      roughness: 0.28,
+      metalness: 0.1,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+    });
+    const leftMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: wrapTexLeft,
+      roughness: 0.28,
+      metalness: 0.1,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+    });
+    cargoMaterials = [
+      rightMat, // +X
+      leftMat, // -X
+      mats.whitePaint, // +Y
+      mats.darkChassis, // -Y
+      mats.whitePaint, // +Z
+      mats.fleetNavyPaint, // -Z rear door
+    ];
+  } else {
+    cargoMaterials = mats.fleetNavyPaint;
+  }
 
-  const boxGeo = new THREE.BoxGeometry(1.78, 1.72, 3.85);
-  const cargoBox = new THREE.Mesh(boxGeo, boxMat);
-  cargoBox.position.set(0, 1.38, -0.72);
+  const cargoBox = new THREE.Mesh(boxGeo, cargoMaterials);
+  cargoBox.position.set(0, 1.4, -0.78);
   cargoBox.castShadow = true;
   cargoBox.receiveShadow = true;
   truck.add(cargoBox);
 
-  // 3. Cargo roof cap
-  const roofGeo = new THREE.BoxGeometry(1.82, 0.08, 3.9);
+  // 3. Top trim cap (#13447C band)
   const roofCap = new THREE.Mesh(
-    roofGeo,
-    variant === 'store-navy' ? mats.whitePaint : mats.fleetNavyPaint
+    new THREE.BoxGeometry(1.84, 0.09, 4.1),
+    variant === 'store-navy' ? mats.fleetNavyPaint : mats.whitePaint
   );
-  roofCap.position.set(0, 2.26, -0.72);
+  roofCap.position.set(0, 2.31, -0.78);
   truck.add(roofCap);
 
-  // 4. Cab body (#13447C for Store fleet)
-  const cabMat = variant === 'store-navy' ? mats.fleetNavyPaint : mats.whitePaint;
-  const cabGeo = new THREE.BoxGeometry(1.66, 1.32, 1.35);
-  const cab = new THREE.Mesh(cabGeo, cabMat);
-  cab.position.set(0, 1.15, 1.98);
+  // 4. White Cab body (matching Foto 1!)
+  const cab = new THREE.Mesh(
+    new THREE.BoxGeometry(1.68, 1.32, 1.36),
+    mats.whitePaint
+  );
+  cab.position.set(0, 1.15, 2.02);
   cab.castShadow = true;
   truck.add(cab);
 
-  // 5. Cab upper aero visor
-  const aeroGeo = new THREE.BoxGeometry(1.62, 0.32, 0.9);
-  const aero = new THREE.Mesh(aeroGeo, cabMat);
-  aero.position.set(0, 1.92, 1.78);
-  aero.rotation.x = 0.22;
+  // 5. #13447C Upper Cab Aero Fairing (signature Foto-1 detail!)
+  const aero = new THREE.Mesh(
+    new THREE.BoxGeometry(1.64, 0.38, 0.96),
+    mats.fleetNavyPaint
+  );
+  aero.position.set(0, 1.94, 1.82);
+  aero.rotation.x = 0.28;
   truck.add(aero);
 
-  // 6. Windshield glass
-  const glassGeo = new THREE.BoxGeometry(1.52, 0.56, 0.08);
-  const windshield = new THREE.Mesh(glassGeo, mats.windshieldGlass);
-  windshield.position.set(0, 1.36, 2.64);
+  // 6. Windshield + side cab windows
+  const windshield = new THREE.Mesh(
+    new THREE.BoxGeometry(1.54, 0.56, 0.08),
+    mats.windshieldGlass
+  );
+  windshield.position.set(0, 1.36, 2.68);
   truck.add(windshield);
 
-  // 7. Front bumper + grille
-  const bumperGeo = new THREE.BoxGeometry(1.7, 0.28, 0.16);
-  const bumper = new THREE.Mesh(bumperGeo, mats.slateMetal);
-  bumper.position.set(0, 0.45, 2.68);
+  // Front #13447C grille stripe + bumper
+  const grille = new THREE.Mesh(
+    new THREE.BoxGeometry(1.24, 0.24, 0.06),
+    mats.fleetNavyPaint
+  );
+  grille.position.set(0, 0.88, 2.71);
+  truck.add(grille);
+
+  const bumper = new THREE.Mesh(
+    new THREE.BoxGeometry(1.72, 0.26, 0.16),
+    mats.slateMetal
+  );
+  bumper.position.set(0, 0.45, 2.72);
   truck.add(bumper);
 
-  // 8. Twin headlights + Night feathered light beam cones
+  // 7. Twin headlights + Night feathered light beam cones
   const hlGeo = new THREE.BoxGeometry(0.24, 0.14, 0.06);
   const beamGeo = new THREE.ConeGeometry(0.55, 4.0, 14, 1, true);
   beamGeo.rotateX(-Math.PI / 2);
 
   for (const hx of [-0.56, 0.56]) {
     const hl = new THREE.Mesh(hlGeo, mats.headlightGlow);
-    hl.position.set(hx, 0.72, 2.67);
+    hl.position.set(hx, 0.72, 2.71);
     truck.add(hl);
 
     const beam = new THREE.Mesh(beamGeo, mats.headlightBeam);
-    beam.position.set(hx, 0.56, 4.65);
+    beam.position.set(hx, 0.56, 4.7);
     beam.rotation.x = 0.06;
     truck.add(beam);
   }
 
-  // 9. Twin red taillights
+  // 8. Twin red taillights
   const tlGeo = new THREE.BoxGeometry(0.22, 0.12, 0.06);
   for (const tx of [-0.62, 0.62]) {
     const tl = new THREE.Mesh(tlGeo, mats.taillightGlow);
-    tl.position.set(tx, 0.54, -2.66);
+    tl.position.set(tx, 0.54, -2.81);
     truck.add(tl);
   }
 
-  // 10. Side mirrors
-  const mirrorGeo = new THREE.BoxGeometry(0.08, 0.32, 0.12);
+  // 9. Side mirrors
+  const mirrorGeo = new THREE.BoxGeometry(0.08, 0.34, 0.12);
   const mirrorL = new THREE.Mesh(mirrorGeo, mats.darkChassis);
-  mirrorL.position.set(-0.9, 1.35, 2.45);
+  mirrorL.position.set(-0.92, 1.35, 2.48);
   const mirrorR = new THREE.Mesh(mirrorGeo, mats.darkChassis);
-  mirrorR.position.set(0.9, 1.35, 2.45);
+  mirrorR.position.set(0.92, 1.35, 2.48);
   truck.add(mirrorL, mirrorR);
 
-  // 11. 6 Wheels with metallic rims (bottom flush at y = 0)
-  const tireGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 16);
+  // 10. Wheels with #13447C blue hubs & chrome outer rim ring (matching Foto 1!)
+  const tireGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.25, 16);
   tireGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 12);
-  rimGeo.rotateZ(Math.PI / 2);
+  const chromeGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.265, 14);
+  chromeGeo.rotateZ(Math.PI / 2);
+  const blueHubGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.28, 12);
+  blueHubGeo.rotateZ(Math.PI / 2);
 
   const wheelPositions: [number, number][] = [
-    [-0.82, 2.02],
-    [0.82, 2.02],
-    [-0.82, -0.55],
-    [0.82, -0.55],
-    [-0.82, -1.65],
-    [0.82, -1.65],
+    [-0.84, 2.04],
+    [0.84, 2.04],
+    [-0.84, -0.58],
+    [0.84, -0.58],
+    [-0.84, -1.72],
+    [0.84, -1.72],
   ];
 
   for (const [wx, wz] of wheelPositions) {
     const tire = new THREE.Mesh(tireGeo, mats.tireRubber);
-    tire.position.set(wx, 0.36, wz);
+    tire.position.set(wx, 0.37, wz);
     tire.castShadow = true;
-    const rim = new THREE.Mesh(rimGeo, mats.wheelRim);
-    rim.position.set(wx, 0.36, wz);
-    truck.add(tire, rim);
+    const chrome = new THREE.Mesh(chromeGeo, mats.wheelRimChrome);
+    chrome.position.set(wx, 0.37, wz);
+    const blueHub = new THREE.Mesh(blueHubGeo, mats.wheelRimBlue);
+    blueHub.position.set(wx, 0.37, wz);
+    truck.add(tire, chrome, blueHub);
   }
 
   return truck;
+}
+
+/**
+ * Builds passing urban passenger cars / SUVs for the Jalan Raya & Perumahan cluster (Foto 3 & 5).
+ */
+export function buildCityCar(
+  mats: SharedLogisticsMaterials,
+  colorVariant: 'silver' | 'navy' | 'white' = 'silver'
+): THREE.Group {
+  const car = new THREE.Group();
+  const bodyMat =
+    colorVariant === 'navy'
+      ? mats.carDarkBlue
+      : colorVariant === 'white'
+        ? mats.whitePaint
+        : mats.carSilver;
+
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.5, 3.05), bodyMat);
+  lower.position.set(0, 0.45, 0);
+  lower.castShadow = true;
+  car.add(lower);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.46, 1.68), bodyMat);
+  cabin.position.set(0, 0.92, -0.15);
+  cabin.castShadow = true;
+  car.add(cabin);
+
+  const glassBand = new THREE.Mesh(
+    new THREE.BoxGeometry(1.25, 0.34, 1.72),
+    mats.windshieldGlass
+  );
+  glassBand.position.set(0, 0.88, -0.15);
+  car.add(glassBand);
+
+  const hlGeo = new THREE.BoxGeometry(0.22, 0.1, 0.05);
+  for (const hx of [-0.46, 0.46]) {
+    const hl = new THREE.Mesh(hlGeo, mats.headlightGlow);
+    hl.position.set(hx, 0.48, 1.53);
+    const tl = new THREE.Mesh(hlGeo, mats.taillightGlow);
+    tl.position.set(hx, 0.48, -1.53);
+    car.add(hl, tl);
+  }
+
+  const tireGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
+  tireGeo.rotateZ(Math.PI / 2);
+  for (const [wx, wz] of [
+    [-0.66, 0.94],
+    [0.66, 0.94],
+    [-0.66, -0.94],
+    [0.66, -0.94],
+  ]) {
+    const w = new THREE.Mesh(tireGeo, mats.tireRubber);
+    w.position.set(wx, 0.24, wz);
+    car.add(w);
+  }
+
+  return car;
+}
+
+/**
+ * Builds the iconic INFORMA upper architectural fascia + white cantilevered canopy +
+ * gridded curtain glass with promotional furniture billboards (Foto 2 & Foto 4).
+ */
+export function buildInformaUpperCrown(
+  mats: SharedLogisticsMaterials,
+  width: number,
+  depth: number,
+  fasciaTex: THREE.Texture,
+  billboardTex0: THREE.Texture,
+  billboardTex1: THREE.Texture,
+  facingAxis: 'z' | 'x' = 'z'
+): THREE.Group {
+  const crown = new THREE.Group();
+
+  const fasciaMat = new THREE.MeshStandardMaterial({
+    map: fasciaTex,
+    roughness: 0.32,
+    metalness: 0.12,
+    emissive: 0x0b2545,
+    emissiveIntensity: 0.22,
+  });
+  const bbMat0 = new THREE.MeshStandardMaterial({
+    map: billboardTex0,
+    roughness: 0.3,
+    emissive: 0xfef3c7,
+    emissiveIntensity: 0.22,
+  });
+  const bbMat1 = new THREE.MeshStandardMaterial({
+    map: billboardTex1,
+    roughness: 0.3,
+    emissive: 0xfef3c7,
+    emissiveIntensity: 0.22,
+  });
+
+  // 1. Gridded upper curtain-wall box
+  const upperBox = new THREE.Mesh(
+    new THREE.BoxGeometry(width, 2.35, depth),
+    mats.curtainGlass
+  );
+  upperBox.position.y = 1.18;
+  crown.add(upperBox);
+
+  // Dark slate aluminum vertical mullions + horizontal transom bar
+  const spanLen = facingAxis === 'z' ? width : depth;
+  const frontOffset = (facingAxis === 'z' ? depth : width) / 2 + 0.04;
+  const mulCount = Math.max(4, Math.floor(spanLen / 2.2));
+  for (let i = 0; i <= mulCount; i++) {
+    const t = -spanLen / 2 + (i / mulCount) * spanLen;
+    const mul = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        facingAxis === 'z' ? 0.1 : 0.1,
+        2.35,
+        facingAxis === 'z' ? 0.1 : 0.1
+      ),
+      mats.darkChassis
+    );
+    if (facingAxis === 'z') {
+      mul.position.set(t, 1.18, frontOffset);
+    } else {
+      mul.position.set(frontOffset, 1.18, t);
+    }
+    crown.add(mul);
+  }
+
+  // Promotional sofa/lifestyle billboards behind upper glass (Foto 2 & Foto 4)
+  const bb1 = new THREE.Mesh(new THREE.PlaneGeometry(spanLen * 0.34, 1.65), bbMat0);
+  const bb2 = new THREE.Mesh(new THREE.PlaneGeometry(spanLen * 0.28, 1.65), bbMat1);
+  if (facingAxis === 'z') {
+    bb1.position.set(spanLen * 0.06, 1.15, frontOffset + 0.02);
+    bb2.position.set(spanLen * 0.38, 1.15, frontOffset + 0.02);
+  } else {
+    bb1.rotation.y = Math.PI / 2;
+    bb2.rotation.y = Math.PI / 2;
+    bb1.position.set(frontOffset + 0.02, 1.15, -spanLen * 0.06);
+    bb2.position.set(frontOffset + 0.02, 1.15, spanLen * 0.34);
+  }
+  crown.add(bb1, bb2);
+
+  // 2. Cantilevered Crisp White Soffit Canopy (Foto 2 & Foto 4 overhang)
+  const canopy = new THREE.Mesh(
+    new THREE.BoxGeometry(
+      facingAxis === 'z' ? width + 0.8 : width + 2.4,
+      0.34,
+      facingAxis === 'z' ? depth + 2.4 : depth + 0.8
+    ),
+    mats.whitePaint
+  );
+  canopy.position.set(
+    facingAxis === 'x' ? 0.9 : 0,
+    0.04,
+    facingAxis === 'z' ? 0.9 : 0
+  );
+  canopy.castShadow = true;
+  crown.add(canopy);
+
+  // Thin #13447C canopy nose band
+  const canopyBand = new THREE.Mesh(
+    new THREE.BoxGeometry(
+      facingAxis === 'z' ? width + 0.84 : width + 2.44,
+      0.16,
+      facingAxis === 'z' ? depth + 2.44 : depth + 0.84
+    ),
+    mats.fleetNavyPaint
+  );
+  canopyBand.position.set(
+    facingAxis === 'x' ? 0.9 : 0,
+    0.16,
+    facingAxis === 'z' ? 0.9 : 0
+  );
+  crown.add(canopyBand);
+
+  // 3. Top Sloped #13447C Mansard Fascia + Illuminated INFORMA Brand Sign
+  const mansard = new THREE.Mesh(
+    new THREE.BoxGeometry(width + 0.5, 1.75, depth + 0.5),
+    mats.fleetNavyPaint
+  );
+  mansard.position.y = 3.1;
+  mansard.castShadow = true;
+  crown.add(mansard);
+
+  const signPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(spanLen * 0.88, 1.35),
+    fasciaMat
+  );
+  if (facingAxis === 'z') {
+    signPlane.position.set(0, 3.12, depth / 2 + 0.28);
+  } else {
+    signPlane.rotation.y = Math.PI / 2;
+    signPlane.position.set(width / 2 + 0.28, 3.12, 0);
+  }
+  crown.add(signPlane);
+
+  return crown;
+}
+
+/**
+ * Builds Zone 4 Flagship Terminal Building matching Foto 4 (INFORMA + INFORMA ELECTRONICS
+ * Cilegon Center Mall showroom + dispatch terminal).
+ */
+export function buildInformaTerminalBuilding(
+  mats: SharedLogisticsMaterials,
+  fasciaTexMain: THREE.Texture,
+  fasciaTexElec: THREE.Texture,
+  bb0: THREE.Texture,
+  bb1: THREE.Texture
+): THREE.Group {
+  const g = new THREE.Group();
+
+  // Podium base & stone steps
+  const podium = new THREE.Mesh(
+    new THREE.BoxGeometry(15.6, 0.34, 8.6),
+    mats.concrete
+  );
+  podium.position.y = 0.17;
+  podium.receiveShadow = true;
+  g.add(podium);
+
+  const steps = new THREE.Mesh(
+    new THREE.BoxGeometry(4.2, 0.18, 1.3),
+    mats.concrete
+  );
+  steps.position.set(-4.2, 0.09, 4.9);
+  g.add(steps);
+
+  // Dark charcoal lower facade box (height 3.4m)
+  const lower = new THREE.Mesh(
+    new THREE.BoxGeometry(14.8, 3.3, 7.6),
+    mats.darkChassis
+  );
+  lower.position.y = 1.98;
+  lower.castShadow = true;
+  lower.receiveShadow = true;
+  g.add(lower);
+
+  // Left Entrance Portal (INFORMA main store entrance)
+  const doorGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 2.35, 0.25),
+    mats.windowGlow
+  );
+  doorGlow.position.set(-4.2, 1.55, 3.78);
+  g.add(doorGlow);
+
+  const leftPortalHeader = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 0.68),
+    new THREE.MeshStandardMaterial({ map: fasciaTexMain, roughness: 0.3 })
+  );
+  leftPortalHeader.position.set(-4.2, 3.05, 3.84);
+  g.add(leftPortalHeader);
+
+  // Right Showcase Windows (INFORMA ELECTRONICS warm-lit display bays)
+  for (const wx of [0.6, 4.5]) {
+    const showcase = new THREE.Mesh(
+      new THREE.BoxGeometry(3.3, 2.25, 0.24),
+      mats.windowGlow
+    );
+    showcase.position.set(wx, 1.52, 3.78);
+    g.add(showcase);
+  }
+  const elecHeader = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.8, 0.75),
+    new THREE.MeshStandardMaterial({ map: fasciaTexElec, roughness: 0.3 })
+  );
+  elecHeader.position.set(2.5, 3.05, 3.84);
+  g.add(elecHeader);
+
+  // Upper INFORMA blue-glass crown + wide white cantilevered canopy
+  const crown = buildInformaUpperCrown(
+    mats,
+    14.8,
+    7.6,
+    fasciaTexMain,
+    bb0,
+    bb1,
+    'z'
+  );
+  crown.position.y = 3.62;
+  g.add(crown);
+
+  // Visible upper right INFORMA ELECTRONICS badge on canopy nose so it's readable from aerial view
+  const canopyElecBadge = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.2, 0.88),
+    new THREE.MeshStandardMaterial({
+      map: fasciaTexElec,
+      roughness: 0.3,
+      emissive: 0x0b2545,
+      emissiveIntensity: 0.18,
+    })
+  );
+  canopyElecBadge.position.set(4.1, 4.18, 5.15);
+  g.add(canopyElecBadge);
+
+  return g;
+}
+
+/**
+ * Builds a clean, flat multi-lane urban road ribbon + subtle concrete curb along a closed CatmullRomCurve3
+ * with upward (0, 1, 0) normals and distortion-free lane UVs.
+ */
+export function buildRoadRibbonMesh(
+  curve: THREE.CatmullRomCurve3,
+  halfWidth: number,
+  segments: number,
+  roadMat: THREE.Material,
+  curbMat: THREE.Material
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const buildStrip = (hw: number, yOffset: number, mat: THREE.Material) => {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    const totalLen = curve.getLength();
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const pt = curve.getPointAt(t % 1);
+      const tan = curve.getTangentAt(t % 1).setY(0).normalize();
+      const perpX = -tan.z;
+      const perpZ = tan.x;
+
+      const lx = pt.x + perpX * hw;
+      const lz = pt.z + perpZ * hw;
+      const rx = pt.x - perpX * hw;
+      const rz = pt.z - perpZ * hw;
+
+      positions.push(lx, yOffset, lz, rx, yOffset, rz);
+      normals.push(0, 1, 0, 0, 1, 0);
+      const vCoord = (t * totalLen) / 22;
+      uvs.push(0, vCoord, 1, vCoord);
+
+      if (i < segments) {
+        const base = i * 2;
+        indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+
+  group.add(buildStrip(halfWidth + 0.65, 0.035, curbMat));
+  group.add(buildStrip(halfWidth, 0.065, roadMat));
+  return group;
+}
+
+/**
+ * Builds a sleek 2-story modern Indonesian residential cluster home matching Foto 5:
+ * - Crisp white stucco walls + warm wood vertical slat accent panel
+ * - Steep asymmetric charcoal slate gable roof + white trim
+ * - Cantilevered white concrete carport canopy + dark-framed illuminated windows
+ */
+export function buildClusterHouse(
+  mats: SharedLogisticsMaterials,
+  mirrorWoodSide = false
+): THREE.Group {
+  const house = new THREE.Group();
+
+  // Main 2-story white stucco body
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(4.6, 4.1, 5.2),
+    mats.wallLight
+  );
+  body.position.set(0, 2.05, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  house.add(body);
+
+  // Warm vertical wood slat panel on upper gable half (Foto 5 signature)
+  const woodPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(2.15, 2.05, 0.14),
+    mats.warmWood
+  );
+  woodPanel.position.set(mirrorWoodSide ? -1.1 : 1.1, 3.15, 2.61);
+  house.add(woodPanel);
+
+  // Asymmetric pitched charcoal slate roof + white gable peak
+  const roofShape = new THREE.Shape();
+  roofShape.moveTo(-2.45, 0);
+  roofShape.lineTo(0.45, 1.95);
+  roofShape.lineTo(2.45, 0);
+  roofShape.closePath();
+
+  const gableGeo = new THREE.ExtrudeGeometry(roofShape, {
+    depth: 5.5,
+    bevelEnabled: false,
+  });
+  gableGeo.translate(0, 4.1, -2.75);
+  const gableMesh = new THREE.Mesh(gableGeo, mats.wallLight);
+  gableMesh.castShadow = true;
+  house.add(gableMesh);
+
+  // Charcoal roof slopes sitting just above gable
+  const leftSlope = new THREE.Mesh(
+    new THREE.BoxGeometry(3.6, 0.16, 5.85),
+    mats.charcoalRoof
+  );
+  leftSlope.position.set(-1.1, 5.05, 0);
+  leftSlope.rotation.z = 0.59;
+  leftSlope.castShadow = true;
+
+  const rightSlope = new THREE.Mesh(
+    new THREE.BoxGeometry(2.9, 0.16, 5.85),
+    mats.charcoalRoof
+  );
+  rightSlope.position.set(1.5, 4.98, 0);
+  rightSlope.rotation.z = -0.77;
+  rightSlope.castShadow = true;
+  house.add(leftSlope, rightSlope);
+
+  // Ground-floor white cantilevered carport canopy (Foto 5)
+  const carport = new THREE.Mesh(
+    new THREE.BoxGeometry(4.85, 0.22, 2.1),
+    mats.whitePaint
+  );
+  carport.position.set(0, 2.25, 3.35);
+  carport.castShadow = true;
+  house.add(carport);
+
+  // Dark bronze framed windows (glow warmly at night)
+  const winUpper = new THREE.Mesh(
+    new THREE.BoxGeometry(1.45, 1.1, 0.12),
+    mats.windowGlow
+  );
+  winUpper.position.set(mirrorWoodSide ? 1.15 : -1.15, 3.18, 2.62);
+
+  const winGround = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 1.55, 0.12),
+    mats.windowGlow
+  );
+  winGround.position.set(mirrorWoodSide ? 1.05 : -1.05, 1.02, 2.62);
+
+  const frontDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 1.85, 0.14),
+    mats.warmWood
+  );
+  frontDoor.position.set(mirrorWoodSide ? -1.1 : 1.1, 0.96, 2.61);
+
+  house.add(winUpper, winGround, frontDoor);
+
+  // Concrete driveway pad & front lawn accent
+  const driveway = new THREE.Mesh(
+    new THREE.BoxGeometry(4.6, 0.06, 2.3),
+    mats.concrete
+  );
+  driveway.position.set(0, 0.03, 3.6);
+  house.add(driveway);
+
+  return house;
+}
+
+/**
+ * Builds the Foto-3 orange-wood & dark-slate boulevard entrance pergola arching across avenues.
+ */
+export function buildBoulevardPergola(mats: SharedLogisticsMaterials): THREE.Group {
+  const p = new THREE.Group();
+
+  for (const px of [-3.6, 3.6]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.55, 4.1, 0.65), mats.darkChassis);
+    col.position.set(px, 2.05, 0);
+    col.castShadow = true;
+    p.add(col);
+  }
+
+  // Timber crossbeams matching Foto 3's signature entrance pergolas
+  const mainBeam = new THREE.Mesh(
+    new THREE.BoxGeometry(8.2, 0.34, 1.6),
+    mats.fleetNavyPaint
+  );
+  mainBeam.position.set(0, 4.15, 0);
+  p.add(mainBeam);
+
+  for (let i = -3; i <= 3; i++) {
+    const slat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.28, 2.3),
+      mats.rackOrange
+    );
+    slat.position.set(i * 1.05, 4.38, 0);
+    p.add(slat);
+  }
+
+  return p;
+}
+
+/**
+ * Builds a sleek urban commercial / city storefront block for Foto-3 city corridor.
+ */
+export function buildCityBlockBuilding(
+  mats: SharedLogisticsMaterials,
+  w: number,
+  h: number,
+  d: number,
+  style: 'navy' | 'cream' | 'slate'
+): THREE.Group {
+  const b = new THREE.Group();
+  const bodyMat =
+    style === 'navy' ? mats.darkChassis : style === 'cream' ? mats.wallLight : mats.slateMetal;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+  body.position.y = h / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  b.add(body);
+
+  const floors = Math.max(2, Math.floor(h / 1.45));
+  for (let f = 0; f < floors; f++) {
+    const fy = 0.85 + f * 1.35;
+    if (fy > h - 0.5) break;
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.08, 0.5, d + 0.08),
+      f === floors - 1 ? mats.fleetNavyPaint : mats.windowGlow
+    );
+    band.position.y = fy;
+    b.add(band);
+  }
+
+  const parapet = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.2, 0.24, d + 0.2),
+    mats.fleetNavyPaint
+  );
+  parapet.position.y = h + 0.12;
+  b.add(parapet);
+
+  return b;
+}
+
+/**
+ * Builds a tropical palm tree matching Foto 3's avenue & park landscaping.
+ */
+export function buildPalmTree(
+  mats: SharedLogisticsMaterials,
+  scale = 1
+): THREE.Group {
+  const palm = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.18, 3.1, 7),
+    mats.trunk
+  );
+  trunk.position.y = 1.55;
+  trunk.castShadow = true;
+  palm.add(trunk);
+
+  const frondGeo = new THREE.ConeGeometry(0.42, 1.7, 5);
+  frondGeo.rotateX(Math.PI * 0.42);
+  for (let i = 0; i < 6; i++) {
+    const angle = (i / 6) * Math.PI * 2;
+    const frond = new THREE.Mesh(
+      frondGeo,
+      i % 2 === 0 ? mats.foliageLight : mats.foliageDark
+    );
+    frond.position.set(Math.sin(angle) * 0.68, 3.1, Math.cos(angle) * 0.68);
+    frond.rotation.y = angle;
+    palm.add(frond);
+  }
+
+  palm.scale.setScalar(scale);
+  return palm;
 }
 
 /**
@@ -640,7 +1603,7 @@ export function buildForklift(mats: SharedLogisticsMaterials): THREE.Group {
 }
 
 /**
- * Builds a composite 4-part isometric tree pivoted at bottom-center.
+ * Builds a composite shade tree pivoted at bottom-center.
  */
 export function buildTree(
   mats: SharedLogisticsMaterials,
@@ -666,144 +1629,4 @@ export function buildTree(
 
   g.scale.setScalar(scale);
   return g;
-}
-
-/**
- * Builds the gantry crane with corporate #13447C girders and glowing beacon light.
- */
-export function buildGantryCrane(mats: SharedLogisticsMaterials): THREE.Group {
-  const crane = new THREE.Group();
-  const legGeo = new THREE.BoxGeometry(0.45, 7.2, 0.45);
-  const legPositions: [number, number][] = [
-    [-5.2, -3.5],
-    [-5.2, 3.5],
-    [5.2, -3.5],
-    [5.2, 3.5],
-  ];
-  for (const [lx, lz] of legPositions) {
-    const leg = new THREE.Mesh(legGeo, mats.fleetNavyPaint);
-    leg.position.set(lx, 3.6, lz);
-    leg.castShadow = true;
-    crane.add(leg);
-  }
-
-  for (const gz of [-1.2, 1.2]) {
-    const girder = new THREE.Mesh(
-      new THREE.BoxGeometry(16.5, 0.65, 0.55),
-      mats.fleetNavyPaint
-    );
-    girder.position.set(0, 7.3, gz);
-    girder.castShadow = true;
-    crane.add(girder);
-  }
-
-  for (const bx of [-5.2, 5.2]) {
-    const sideBeam = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.55, 7.6),
-      mats.fleetNavyPaint
-    );
-    sideBeam.position.set(bx, 7.0, 0);
-    crane.add(sideBeam);
-  }
-
-  const craneBeacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 10, 8),
-    mats.beaconGlow
-  );
-  craneBeacon.position.set(5.2, 7.65, 3.5);
-  crane.add(craneBeacon);
-
-  const trolley = new THREE.Group();
-  const trolleyCar = new THREE.Mesh(
-    new THREE.BoxGeometry(1.8, 0.45, 2.8),
-    mats.slateMetal
-  );
-  trolleyCar.position.set(0, 7.75, 0);
-  trolley.add(trolleyCar);
-
-  const cableGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.6, 6);
-  for (const [cx, cz] of [
-    [-0.7, -0.7],
-    [0.7, -0.7],
-    [-0.7, 0.7],
-    [0.7, 0.7],
-  ]) {
-    const cable = new THREE.Mesh(cableGeo, mats.darkChassis);
-    cable.position.set(cx, 6.3, cz);
-    trolley.add(cable);
-  }
-
-  const container = new THREE.Mesh(
-    new THREE.BoxGeometry(4.2, 1.7, 1.8),
-    mats.fleetNavyPaint
-  );
-  container.position.set(0, 4.3, 0);
-  container.castShadow = true;
-  trolley.add(container);
-
-  trolley.name = 'craneTrolley';
-  crane.add(trolley);
-
-  return crane;
-}
-
-/**
- * Builds a sleek multi-story store / customer building with night-illuminated window bands.
- */
-export function buildModernStoreBuilding(
-  mats: SharedLogisticsMaterials,
-  width: number,
-  height: number,
-  depth: number,
-  accentStyle: 'navy-tower' | 'cream-store' | 'glass-hub'
-): THREE.Group {
-  const b = new THREE.Group();
-
-  const bodyMat =
-    accentStyle === 'navy-tower'
-      ? mats.darkChassis
-      : accentStyle === 'cream-store'
-        ? mats.wallLight
-        : mats.slateMetal;
-
-  const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), bodyMat);
-  body.position.y = height / 2;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  b.add(body);
-
-  const floors = Math.max(2, Math.floor(height / 1.5));
-  for (let f = 0; f < floors; f++) {
-    const fy = 0.85 + f * 1.4;
-    if (fy > height - 0.6) break;
-    const band = new THREE.Mesh(
-      new THREE.BoxGeometry(width + 0.08, 0.55, depth + 0.08),
-      f === floors - 1 ? mats.fleetNavyPaint : mats.windowGlow
-    );
-    band.position.y = fy;
-    b.add(band);
-  }
-
-  const parapet = new THREE.Mesh(
-    new THREE.BoxGeometry(width + 0.2, 0.26, depth + 0.2),
-    mats.fleetNavyPaint
-  );
-  parapet.position.y = height + 0.13;
-  b.add(parapet);
-
-  const rooftopUnit = new THREE.Mesh(
-    new THREE.BoxGeometry(width * 0.4, 0.5, depth * 0.4),
-    mats.whitePaint
-  );
-  rooftopUnit.position.set(0, height + 0.5, 0);
-  b.add(rooftopUnit);
-
-  const roofBeacon = new THREE.Mesh(
-    new THREE.BoxGeometry(0.35, 0.18, 0.35),
-    mats.beaconGlow
-  );
-  roofBeacon.position.set(0, height + 0.84, 0);
-  b.add(roofBeacon);
-
-  return b;
 }

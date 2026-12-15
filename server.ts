@@ -10,7 +10,11 @@ import type {
   WhatsAppRules,
 } from './src/types/delivery';
 import {
+  LOGBOOK_GID,
+  SHEET_ID,
   STAGE_LABELS,
+  USER_AKUN_GID,
+  buildGoogleSheetCsvUrl,
   buildWaMeUrl,
   buildWhatsAppMessage,
   parseLogbookCsv,
@@ -19,10 +23,6 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const SHEET_ID = '13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM';
-const LOGBOOK_GID = '2031344989';
-const USER_AKUN_GID = '1904110207';
 
 interface PersistedOverlay {
   overrides: Record<
@@ -40,7 +40,7 @@ const DEFAULT_RULES: WhatsAppRules = {
   onDalamPengiriman: true,
   onDiterima: true,
   webhookUrl: '',
-  senderName: 'ST Cilegon Logistics',
+  senderName: 'Informa Cilegon Center Mall',
   autoOpenWa: false,
 };
 
@@ -180,9 +180,73 @@ async function startServer() {
     saveOverlay(overlay);
   }
   let lastSyncedAt = new Date().toISOString();
+  let lastFetchEpoch = 0;
   let syncSource: 'google-sheets-live' | 'sheet-snapshot' = 'sheet-snapshot';
+  let inflightSync: Promise<string | undefined> | null = null;
 
-  app.get('/api/bootstrap', (_req, res) => {
+  async function refreshLiveSheet(force = false): Promise<string | undefined> {
+    const now = Date.now();
+    if (!force && syncSource === 'google-sheets-live' && now - lastFetchEpoch < 5000) {
+      return undefined;
+    }
+    if (inflightSync) return inflightSync;
+
+    inflightSync = (async () => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6500);
+        const bust = Date.now();
+        const [logbookRes, usersRes] = await Promise.all([
+          fetch(buildGoogleSheetCsvUrl(LOGBOOK_GID, bust), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }),
+          fetch(buildGoogleSheetCsvUrl(USER_AKUN_GID, bust), {
+            cache: 'no-store',
+            signal: controller.signal,
+          }),
+        ]);
+        clearTimeout(timer);
+
+        if (!logbookRes.ok) {
+          throw new Error(`Sheet HTTP ${logbookRes.status}`);
+        }
+
+        const logbookCsv = await logbookRes.text();
+        const parsedOrders = parseLogbookCsv(logbookCsv);
+        if (parsedOrders.length > 0) {
+          baseOrders = parsedOrders;
+        }
+
+        if (usersRes.ok) {
+          const usersCsv = await usersRes.text();
+          const parsedAccounts = parseUserAccounts(usersCsv);
+          if (parsedAccounts.length > 0) {
+            accounts = parsedAccounts;
+          }
+        }
+
+        lastFetchEpoch = Date.now();
+        lastSyncedAt = new Date().toISOString();
+        syncSource = 'google-sheets-live';
+        return undefined;
+      } catch (error) {
+        syncSource = lastFetchEpoch > 0 ? 'google-sheets-live' : 'sheet-snapshot';
+        return error instanceof Error ? error.message : 'Sync fallback to snapshot';
+      } finally {
+        inflightSync = null;
+      }
+    })();
+
+    return inflightSync;
+  }
+
+  // Warm up live Google Sheet immediately on server boot
+  void refreshLiveSheet(true);
+
+  app.get('/api/bootstrap', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const warning = await refreshLiveSheet(false);
     res.json({
       orders: applyOverlay(baseOrders, overlay),
       accounts: accounts.map((a) => ({ name: a.name, role: a.role })),
@@ -190,56 +254,20 @@ async function startServer() {
       rules: overlay.rules,
       lastSyncedAt,
       syncSource,
+      warning,
     });
   });
 
   app.post('/api/sync', async (_req, res) => {
-    try {
-      const [logbookRes, usersRes] = await Promise.all([
-        fetch(
-          `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${LOGBOOK_GID}`
-        ),
-        fetch(
-          `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${USER_AKUN_GID}`
-        ),
-      ]);
-
-      if (!logbookRes.ok) {
-        throw new Error(`Sheet HTTP ${logbookRes.status}`);
-      }
-
-      const logbookCsv = await logbookRes.text();
-      const parsedOrders = parseLogbookCsv(logbookCsv);
-      if (parsedOrders.length > 0) {
-        baseOrders = parsedOrders;
-      }
-
-      if (usersRes.ok) {
-        const usersCsv = await usersRes.text();
-        const parsedAccounts = parseUserAccounts(usersCsv);
-        if (parsedAccounts.length > 0) {
-          accounts = parsedAccounts;
-        }
-      }
-
-      lastSyncedAt = new Date().toISOString();
-      syncSource = 'google-sheets-live';
-
-      res.json({
-        orders: applyOverlay(baseOrders, overlay),
-        accounts: accounts.map((a) => ({ name: a.name, role: a.role })),
-        lastSyncedAt,
-        syncSource,
-      });
-    } catch (error) {
-      res.status(200).json({
-        orders: applyOverlay(baseOrders, overlay),
-        accounts: accounts.map((a) => ({ name: a.name, role: a.role })),
-        lastSyncedAt,
-        syncSource: 'sheet-snapshot',
-        warning: error instanceof Error ? error.message : 'Sync fallback to snapshot',
-      });
-    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const warning = await refreshLiveSheet(true);
+    res.json({
+      orders: applyOverlay(baseOrders, overlay),
+      accounts: accounts.map((a) => ({ name: a.name, role: a.role })),
+      lastSyncedAt,
+      syncSource,
+      warning,
+    });
   });
 
   app.post('/api/auth/verify', (req, res) => {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import seedData from './data/sheetSeed.json';
 import {
   DashboardOS,
@@ -20,6 +20,7 @@ import type {
 import {
   STAGE_LABELS,
   computeDashboardStats,
+  computeOrdersSignature,
   parseLogbookCsv,
   parseUserAccounts,
 } from './utils/sheetParser';
@@ -36,7 +37,7 @@ const DEFAULT_RULES: WhatsAppRules = {
   onDalamPengiriman: true,
   onDiterima: true,
   webhookUrl: '',
-  senderName: 'ST Cilegon Logistics',
+  senderName: 'Informa Cilegon Center Mall',
   autoOpenWa: false,
 };
 
@@ -91,6 +92,10 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const orderSignatureRef = useRef<string>(
+    computeOrdersSignature(INITIAL_ORDERS)
+  );
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     window.setTimeout(() => {
@@ -100,12 +105,13 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/bootstrap')
+    fetch('/api/bootstrap', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data || cancelled) return;
         if (Array.isArray(data.orders) && data.orders.length > 0) {
           setOrders(data.orders);
+          orderSignatureRef.current = computeOrdersSignature(data.orders);
         }
         if (Array.isArray(data.accounts) && data.accounts.length > 0) {
           setAccounts(data.accounts);
@@ -132,34 +138,78 @@ export default function App() {
     };
   }, []);
 
-  const stats = useMemo(
-    () => computeDashboardStats(orders, selectedDay),
-    [orders, selectedDay]
-  );
-
-  const handleSyncSheet = async () => {
-    setSyncing(true);
-    try {
-      const res = await fetch('/api/sync', { method: 'POST' });
-      if (res.ok) {
+  const syncFromServer = useCallback(
+    async (silent: boolean) => {
+      if (!silent) setSyncing(true);
+      try {
+        const res = await fetch(`/api/sync?_t=${Date.now()}`, {
+          method: 'POST',
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data.orders) && data.orders.length > 0) {
+          const nextSig = computeOrdersSignature(data.orders);
+          const changed = nextSig !== orderSignatureRef.current;
+          orderSignatureRef.current = nextSig;
           setOrders(data.orders);
+          if (silent && changed) {
+            showToast(
+              `Data Google Sheet diperbarui realtime (${data.orders.length} DO).`
+            );
+          }
         }
         if (Array.isArray(data.accounts) && data.accounts.length > 0) {
           setAccounts(data.accounts);
         }
         setSyncSource(data.syncSource ?? 'sheet-snapshot');
         setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
-        showToast(
-          data.syncSource === 'google-sheets-live'
-            ? `Sinkronisasi Google Sheet berhasil (${data.orders.length} DO).`
-            : `Data logbook diperbarui (${data.orders.length} DO).`
-        );
+        if (!silent) {
+          showToast(
+            data.syncSource === 'google-sheets-live'
+              ? `Sinkronisasi Google Sheet live berhasil (${data.orders.length} DO).`
+              : `Data logbook diperbarui (${data.orders.length} DO).`
+          );
+        }
+      } catch {
+        // Non-fatal background sync error
+      } finally {
+        if (!silent) setSyncing(false);
       }
-    } finally {
-      setSyncing(false);
-    }
+    },
+    [showToast]
+  );
+
+  // Automatic real-time polling every 15s + immediate sync on tab focus
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncFromServer(true);
+      }
+    }, 15_000);
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void syncFromServer(true);
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [syncFromServer]);
+
+  const stats = useMemo(
+    () => computeDashboardStats(orders, selectedDay),
+    [orders, selectedDay]
+  );
+
+  const handleSyncSheet = async () => {
+    await syncFromServer(false);
   };
 
   const handleAdvanceStage = async (order: DeliveryOrder, nextStage: DOStage) => {
@@ -279,6 +329,7 @@ export default function App() {
         orders={orders}
         stats={stats}
         activeScene={activeScene}
+        syncSource={syncSource}
         onSelectScene={setActiveScene}
         onOpenDashboard={(tab = 'overview') => {
           setDashboardTab(tab);

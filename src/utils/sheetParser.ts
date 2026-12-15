@@ -10,9 +10,26 @@ import type {
   OperatorAccount,
 } from '../types/delivery';
 
+export const SHEET_ID = '13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM';
+export const LOGBOOK_GID = '2031344989';
+export const USER_AKUN_GID = '1904110207';
+
+export function buildGoogleSheetCsvUrl(
+  gid: string,
+  cacheBust: number = Date.now()
+): string {
+  return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}&_t=${cacheBust}`;
+}
+
+export function computeOrdersSignature(orders: DeliveryOrder[]): string {
+  return `${orders.length}|${orders
+    .map((o) => `${o.id}:${o.noDo}:${o.rawStatus}:${o.stage}:${o.koli}:${o.noRt}`)
+    .join(';')}`;
+}
+
 export const STORE_HUB = {
-  name: 'ST Cilegon · Informa Cilegon Center Mall',
-  shortName: 'ST Cilegon Hub',
+  name: 'Informa Cilegon Center Mall',
+  shortName: 'Informa Cilegon Mall',
   lat: -6.0138,
   lng: 106.0532,
   address: 'Jl. Ahmad Yani, Sukmajaya, Kec. Jombang, Kota Cilegon',
@@ -476,7 +493,7 @@ export function getNextStage(current: DOStage): DOStage {
 export function buildWhatsAppMessage(
   order: DeliveryOrder,
   stage: DOStage,
-  senderName = 'ST Cilegon Logistics'
+  senderName = 'Informa Cilegon Center Mall'
 ): string {
   const rtLine = order.noRt && order.noRt !== '-' ? `\n• No. RT: ${order.noRt}` : '';
   const receiptLine =

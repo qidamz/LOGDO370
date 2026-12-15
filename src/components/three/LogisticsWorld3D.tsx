@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
-  Box,
+  Building2,
   ChevronDown,
   ChevronUp,
   Compass,
-  MapPin,
+  Home,
   Minus,
   Moon,
   Plus,
@@ -24,22 +24,31 @@ import type {
   Scene3DId,
 } from '../../types/delivery';
 import {
+  buildBoulevardPergola,
+  buildCityBlockBuilding,
+  buildCityCar,
+  buildClusterHouse,
   buildDeliveryTruck,
   buildForklift,
-  buildGantryCrane,
-  buildModernStoreBuilding,
+  buildInformaTerminalBuilding,
+  buildInformaUpperCrown,
+  buildPalmTree,
+  buildRoadRibbonMesh,
   buildStreetLamp,
   buildTree,
   buildWarehouseRack,
+  createInformaBillboardTexture,
+  createInformaContainerWrapTexture,
+  createInformaFasciaTexture,
   createRoadStripeTexture,
   createSharedMaterials,
-  createTruckLiveryTexture,
 } from './logisticsAssets';
 
 interface LogisticsWorld3DProps {
   orders: DeliveryOrder[];
   stats: DashboardStats;
   activeScene: Scene3DId;
+  syncSource?: 'google-sheets-live' | 'sheet-snapshot';
   onSelectScene: (scene: Scene3DId) => void;
   onOpenDashboard: (
     tab?: 'overview' | 'map' | 'logbook' | 'recap' | 'whatsapp' | 'team',
@@ -61,16 +70,16 @@ interface CameraPreset {
 const SCENE_PRESETS: CameraPreset[] = [
   {
     id: 1,
-    label: 'Loading Dock Store',
+    label: 'Loading Store · Informa Cilegon',
     shortLabel: '01 Loading',
     stageKey: 'siap_kirim',
-    pos: [-1, 17, 29],
-    target: [-23, 1.5, 6],
+    pos: [-2, 16, 28],
+    target: [-23, 2.2, 6],
     roofLift: 0,
   },
   {
     id: 2,
-    label: 'Interior Gudang & Koli',
+    label: 'Gudang & Rak Koli Store',
     shortLabel: '02 Gudang',
     stageKey: 'persiapan',
     pos: [-7, 13.5, 20],
@@ -79,29 +88,29 @@ const SCENE_PRESETS: CameraPreset[] = [
   },
   {
     id: 3,
-    label: 'Jaringan Rute Pengiriman',
-    shortLabel: '03 Rute Tol',
+    label: 'Jalan Raya Lintas Kota Banten',
+    shortLabel: '03 Jalan Raya',
     stageKey: 'dalam_pengiriman',
-    pos: [2, 23, 30],
-    target: [0, 0.5, 2],
+    pos: [2, 24, 32],
+    target: [2, 1.0, 2],
     roofLift: 0,
   },
   {
     id: 4,
-    label: 'Terminal Hub & Ekspedisi',
+    label: 'Gedung Terminal · Informa Hub',
     shortLabel: '04 Terminal',
     stageKey: 'siap_kirim',
-    pos: [45, 19, 13],
-    target: [26, 2.5, -8],
+    pos: [41, 17, 12],
+    target: [25, 3.0, -12],
     roofLift: 0,
   },
   {
     id: 5,
-    label: 'Zona Pengiriman Customer',
+    label: 'Perumahan Customer Cluster',
     shortLabel: '05 Customer',
     stageKey: 'diterima',
-    pos: [42, 16, 36],
-    target: [23, 3.0, 18],
+    pos: [41, 15, 36],
+    target: [23, 2.5, 18],
     roofLift: 0,
   },
 ];
@@ -111,13 +120,13 @@ const _vec3B = new THREE.Vector3();
 
 const _dayBg = new THREE.Color(0xe8eef5);
 const _nightBg = new THREE.Color(0x050b16);
-const _dayGround = new THREE.Color(0xe6eae5);
-const _nightGround = new THREE.Color(0x0b1322);
+const _dayGround = new THREE.Color(0xdbe6d5);
+const _nightGround = new THREE.Color(0x060c18);
 const _dayConcrete = new THREE.Color(0xdbe0e6);
-const _nightConcrete = new THREE.Color(0x132036);
+const _nightConcrete = new THREE.Color(0x0f172a);
 const _dayRoadTint = new THREE.Color(0xffffff);
 const _nightRoadTint = new THREE.Color(0x475569);
-const _dayWallTint = new THREE.Color(0xf1f5f9);
+const _dayWallTint = new THREE.Color(0xf4f6f9);
 const _nightWallTint = new THREE.Color(0x64748b);
 const _daySunColor = new THREE.Color(0xfff1d6);
 const _nightMoonColor = new THREE.Color(0x60a5fa);
@@ -149,6 +158,7 @@ export function LogisticsWorld3D({
   orders,
   stats,
   activeScene,
+  syncSource = 'google-sheets-live',
   onSelectScene,
   onOpenDashboard,
   onSelectOrderFrom3D,
@@ -240,7 +250,7 @@ export function LogisticsWorld3D({
     const scene = new THREE.Scene();
     const bgColor = _dayBg.clone().lerp(_nightBg, currentNight);
     scene.background = bgColor;
-    const fog = new THREE.Fog(bgColor.getHex(), 70, 162);
+    const fog = new THREE.Fog(bgColor.getHex(), 74, 168);
     scene.fog = fog;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -259,25 +269,25 @@ export function LogisticsWorld3D({
     controls.maxPolarAngle = Math.PI * 0.46;
     controls.minPolarAngle = Math.PI * 0.14;
     controls.minDistance = 12;
-    controls.maxDistance = 82;
+    controls.maxDistance = 86;
     controls.update();
 
     // Dramatic 3-point + practical night lighting rig
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0xcbd5e1, 0.86);
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0xcbd5e1, 0.88);
     hemi.position.set(0, 45, 0);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.35);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.38);
     keyLight.position.set(34, 48, 28);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.left = -52;
-      keyLight.shadow.camera.right = 52;
-      keyLight.shadow.camera.top = 52;
-      keyLight.shadow.camera.bottom = -52;
+      keyLight.shadow.camera.left = -58;
+      keyLight.shadow.camera.right = 58;
+      keyLight.shadow.camera.top = 58;
+      keyLight.shadow.camera.bottom = -58;
       keyLight.shadow.camera.near = 4;
-      keyLight.shadow.camera.far = 140;
+      keyLight.shadow.camera.far = 148;
       keyLight.shadow.bias = -0.0005;
       keyLight.shadow.normalBias = 0.02;
     }
@@ -287,51 +297,53 @@ export function LogisticsWorld3D({
     rimLight.position.set(-38, 24, -32);
     scene.add(rimLight);
 
-    // Strategic practical PointLights for vibrant Night lighting & Dock glow
-    const warehouseInteriorLight = new THREE.PointLight(0xffdfb0, 0, 28, 1.5);
-    warehouseInteriorLight.position.set(-26, 4.6, 6);
+    // Strategic practical PointLights with inverse-square decay (2.0) for localized dramatic night glow
+    const warehouseInteriorLight = new THREE.PointLight(0xffdfb0, 0, 22, 2.0);
+    warehouseInteriorLight.position.set(-26, 4.4, 6);
     scene.add(warehouseInteriorLight);
 
-    const dockApronLight = new THREE.PointLight(0xbae6fd, 0, 26, 1.5);
-    dockApronLight.position.set(-16, 6.5, 6);
+    const dockApronLight = new THREE.PointLight(0xbae6fd, 0, 22, 2.0);
+    dockApronLight.position.set(-16, 6.2, 6);
     scene.add(dockApronLight);
 
-    const highwayLoopLight = new THREE.PointLight(0x93c5fd, 0, 32, 1.5);
-    highwayLoopLight.position.set(3, 8.5, 4);
-    scene.add(highwayLoopLight);
+    const avenueLoopLight = new THREE.PointLight(0x93c5fd, 0, 24, 2.0);
+    avenueLoopLight.position.set(3, 7.8, 4);
+    scene.add(avenueLoopLight);
 
-    const terminalHubLight = new THREE.PointLight(0x38bdf8, 0, 32, 1.5);
-    terminalHubLight.position.set(27, 9.2, -9);
+    const terminalHubLight = new THREE.PointLight(0xbae6fd, 0, 24, 2.0);
+    terminalHubLight.position.set(26, 8.2, -6);
     scene.add(terminalHubLight);
 
-    const customerPlazaLight = new THREE.PointLight(0xfde68a, 0, 30, 1.5);
-    customerPlazaLight.position.set(23, 8.0, 18);
-    scene.add(customerPlazaLight);
+    const residentialPlazaLight = new THREE.PointLight(0xfde68a, 0, 24, 2.0);
+    residentialPlazaLight.position.set(23, 7.2, 21);
+    scene.add(residentialPlazaLight);
 
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
     const roadTex = createRoadStripeTexture();
     roadTex.anisotropy = maxAnisotropy;
     const mats = createSharedMaterials(maxAnisotropy, roadTex);
 
-    const navyLiveryTex = createTruckLiveryTexture(
-      'ST CILEGON',
-      'DELIVERY ORDER',
-      '#13447C',
-      '#FFFFFF'
-    );
-    navyLiveryTex.anisotropy = maxAnisotropy;
+    // Signature Foto-1 INFORMA Truck Wrap textures (both sides un-mirrored!)
+    const wrapTexRight = createInformaContainerWrapTexture('right');
+    wrapTexRight.anisotropy = maxAnisotropy;
+    const wrapTexLeft = createInformaContainerWrapTexture('left');
+    wrapTexLeft.anisotropy = maxAnisotropy;
+
+    // Signature Foto-2 & Foto-4 INFORMA Building textures
+    const fasciaMainTex = createInformaFasciaTexture('CILEGON CENTER MALL', false);
+    fasciaMainTex.anisotropy = maxAnisotropy;
+    const fasciaElecTex = createInformaFasciaTexture('CILEGON CENTER MALL', true);
+    fasciaElecTex.anisotropy = maxAnisotropy;
+    const billboardTex0 = createInformaBillboardTexture(0);
+    billboardTex0.anisotropy = maxAnisotropy;
+    const billboardTex1 = createInformaBillboardTexture(1);
+    billboardTex1.anisotropy = maxAnisotropy;
 
     // Ground Terrain Base (y = 0)
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), mats.groundMat);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(280, 280), mats.groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
-
-    // Coastal bay water on east flank (Zone 4)
-    const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(66, 90), mats.water);
-    waterMesh.rotation.x = -Math.PI / 2;
-    waterMesh.position.set(54, 0.03, -12);
-    scene.add(waterMesh);
 
     const interactables: THREE.Object3D[] = [];
     const registerHitbox = (
@@ -355,58 +367,90 @@ export function LogisticsWorld3D({
     };
 
     // =========================================================================
-    // ZONE 1 & 2: ST CILEGON WAREHOUSE & LOADING DOCK (x = -26, z = 6)
+    // ZONE 1 & 2: INFORMA CILEGON CENTER MALL · WAREHOUSE & LOADING STORE (Foto 2)
     // =========================================================================
     const warehouseGroup = new THREE.Group();
     warehouseGroup.position.set(-26, 0, 6);
     scene.add(warehouseGroup);
 
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(24, 0.08, 22), mats.concrete);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(25, 0.08, 22), mats.concrete);
     apron.position.set(3, 0.04, 0);
     apron.receiveShadow = true;
     warehouseGroup.add(apron);
 
+    // Concrete front store loading steps + safety striping (Foto 2)
+    const frontSteps = new THREE.Mesh(
+      new THREE.BoxGeometry(4.6, 0.16, 1.35),
+      mats.concrete
+    );
+    frontSteps.position.set(3.2, 0.12, 7.6);
+    warehouseGroup.add(frontSteps);
+
+    for (const dz of [-4.2, 0, 4.2]) {
+      const guideLine = new THREE.Mesh(
+        new THREE.BoxGeometry(5.8, 0.02, 0.12),
+        mats.safetyYellow
+      );
+      guideLine.position.set(9.2, 0.09, dz + 1.25);
+      warehouseGroup.add(guideLine);
+    }
+
     const whFloor = new THREE.Mesh(
-      new THREE.BoxGeometry(15.2, 0.12, 13.6),
+      new THREE.BoxGeometry(15.2, 0.12, 13.8),
       new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78 })
     );
     whFloor.position.set(-1.5, 0.08, 0);
     whFloor.receiveShadow = true;
     warehouseGroup.add(whFloor);
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(15.4, 5.2, 0.35), mats.wallLight);
-    backWall.position.set(-1.5, 2.6, -6.8);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(15.4, 4.6, 0.35), mats.darkChassis);
+    backWall.position.set(-1.5, 2.3, -6.8);
     backWall.castShadow = true;
     warehouseGroup.add(backWall);
 
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 5.2, 13.8), mats.wallLight);
-    leftWall.position.set(-9.1, 2.6, 0);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 4.6, 13.8), mats.darkChassis);
+    leftWall.position.set(-9.1, 2.3, 0);
     leftWall.castShadow = true;
     warehouseGroup.add(leftWall);
 
-    // #13447C Corporate fascia stripe on walls
-    const backStripe = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.55, 0.4), mats.fleetNavyPaint);
-    backStripe.position.set(-1.5, 4.95, -6.8);
-    warehouseGroup.add(backStripe);
+    // Front South Storefront Wall facing camera (Foto 2 showroom windows + INFORMA sign)
+    const frontWallBase = new THREE.Mesh(
+      new THREE.BoxGeometry(15.4, 4.4, 0.35),
+      mats.darkChassis
+    );
+    frontWallBase.position.set(-1.5, 2.2, 6.8);
+    frontWallBase.castShadow = true;
+    warehouseGroup.add(frontWallBase);
 
-    const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.55, 13.9), mats.fleetNavyPaint);
-    leftStripe.position.set(-9.1, 4.95, 0);
-    warehouseGroup.add(leftStripe);
+    for (const wx of [-4.8, 0.2, 4.2]) {
+      const storeWindow = new THREE.Mesh(
+        new THREE.BoxGeometry(3.4, 2.5, 0.16),
+        mats.windowGlow
+      );
+      storeWindow.position.set(wx, 1.65, 6.96);
+      warehouseGroup.add(storeWindow);
+    }
+    const storeSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.2, 0.78),
+      new THREE.MeshStandardMaterial({ map: fasciaElecTex, roughness: 0.3 })
+    );
+    storeSign.position.set(2.2, 3.55, 7.0);
+    warehouseGroup.add(storeSign);
 
     // Interior overhead light fixture bars
     for (const lz of [-3.5, 0, 3.5]) {
       const tube = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.1, 0.28), mats.lampBulbGlow);
-      tube.position.set(-1.5, 4.85, lz);
+      tube.position.set(-1.5, 4.45, lz);
       warehouseGroup.add(tube);
     }
 
-    // Loading dock bays on East wall (facing #13447C trucks)
-    const dockWallTop = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.8, 13.8), mats.wallLight);
-    dockWallTop.position.set(6.1, 4.3, 0);
+    // Loading dock bays on East wall (facing docked Foto-1 INFORMA trucks)
+    const dockWallTop = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.6, 13.8), mats.darkChassis);
+    dockWallTop.position.set(6.1, 3.85, 0);
     warehouseGroup.add(dockWallTop);
 
     for (const dz of [-4.2, 0, 4.2]) {
-      const bayFrame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.7, 2.6), mats.slateMetal);
+      const bayFrame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.75, 2.65), mats.slateMetal);
       bayFrame.position.set(6.1, 1.45, dz);
       warehouseGroup.add(bayFrame);
       const bayRoll = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.9, 2.3), mats.fleetNavyPaint);
@@ -417,23 +461,49 @@ export function LogisticsWorld3D({
       warehouseGroup.add(bayBeacon);
     }
 
-    // Retractable / Cutaway Roof Group (lifts smoothly in Scene 2!)
+    // Retractable Upper INFORMA Store Crown (Foto 2 upper blue mansard + white canopy + glass billboards)
+    // Lifts cleanly in Scene 2 ("02 Gudang") to inspect interior pallet racks!
     const roofGroup = new THREE.Group();
-    const mainRoof = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.28, 14.2), mats.wallLight);
-    mainRoof.position.set(-1.5, 5.34, 0);
-    mainRoof.castShadow = true;
-    roofGroup.add(mainRoof);
+    const warehouseCrown = buildInformaUpperCrown(
+      mats,
+      15.4,
+      13.8,
+      fasciaMainTex,
+      billboardTex0,
+      billboardTex1,
+      'x'
+    );
+    warehouseCrown.position.set(-1.5, 4.65, 0);
+    roofGroup.add(warehouseCrown);
 
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.16, 14.4), mats.fleetNavyPaint);
-    roofTrim.position.set(-1.5, 5.48, 0);
-    roofGroup.add(roofTrim);
+    // Front-facing INFORMA fascia sign on South crown side too so camera view looks iconic
+    const frontCrownSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(12.2, 1.32),
+      new THREE.MeshStandardMaterial({
+        map: fasciaMainTex,
+        roughness: 0.3,
+        emissive: 0x0b2545,
+        emissiveIntensity: 0.22,
+      })
+    );
+    frontCrownSign.position.set(-1.5, 7.75, 7.18);
+    roofGroup.add(frontCrownSign);
 
-    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.75, 0.5), mats.fleetNavyPaint);
-    roofSign.position.set(-1.5, 5.95, 5.2);
-    roofGroup.add(roofSign);
+    const frontBillboard = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.2, 1.65),
+      new THREE.MeshStandardMaterial({
+        map: billboardTex0,
+        roughness: 0.3,
+        emissive: 0xfef3c7,
+        emissiveIntensity: 0.2,
+      })
+    );
+    frontBillboard.position.set(1.6, 5.8, 6.98);
+    roofGroup.add(frontBillboard);
+
     warehouseGroup.add(roofGroup);
 
-    // Interior Pallet Racks
+    // Interior Pallet Racks + #13447C Forklifts
     const rackConfigs: Array<{ x: number; z: number; status: 'persiapan' | 'siap_kirim' | 'diterima' }> = [
       { x: -4.2, z: -4.2, status: 'persiapan' },
       { x: -4.2, z: -1.4, status: 'siap_kirim' },
@@ -455,91 +525,140 @@ export function LogisticsWorld3D({
     forkliftB.rotation.y = Math.PI;
     warehouseGroup.add(forkliftB);
 
-    // Docked #13447C Delivery Trucks outside Loading Bays
-    const dockedTruck1 = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
-    dockedTruck1.position.set(9.2, 0.08, -4.2);
+    // Docked Foto-1 INFORMA Delivery Trucks outside Loading Bays
+    const dockedTruck1 = buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft);
+    dockedTruck1.position.set(9.4, 0.08, -4.2);
     dockedTruck1.rotation.y = Math.PI / 2;
     warehouseGroup.add(dockedTruck1);
 
-    const dockedTruck2 = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
-    dockedTruck2.position.set(9.2, 0.08, 0);
+    const dockedTruck2 = buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft);
+    dockedTruck2.position.set(9.4, 0.08, 0);
     dockedTruck2.rotation.y = Math.PI / 2;
     warehouseGroup.add(dockedTruck2);
 
-    const dockedTruck3 = buildDeliveryTruck(mats, 'sewa-white');
-    dockedTruck3.position.set(9.2, 0.08, 4.2);
+    const dockedTruck3 = buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft);
+    dockedTruck3.position.set(9.4, 0.08, 4.2);
     dockedTruck3.rotation.y = Math.PI / 2;
     warehouseGroup.add(dockedTruck3);
 
-    registerHitbox(-24, 3, 6, 22, 7, 18, 2, 'Gudang ST Cilegon · Rak Koli');
-    registerHitbox(-16, 2, 6, 8, 5, 14, 1, 'Loading Dock · Armada #13447C');
+    registerHitbox(-24, 3.5, 6, 22, 8, 18, 2, 'Gudang Informa Cilegon Center Mall · Rak Koli');
+    registerHitbox(-16, 2.5, 6, 8, 5, 14, 1, 'Loading Store · Armada Container Informa');
 
     // =========================================================================
-    // ZONE 3: CURVED ROAD NETWORK & ANIMATED #13447C FLEET
+    // ZONE 3: JALAN RAYA MELEWATI KOTA-KOTA BANTEN (Foto 3)
     // =========================================================================
     const mainRouteCurve = new THREE.CatmullRomCurve3(
       [
         new THREE.Vector3(-12, 0.06, 12),
-        new THREE.Vector3(-4, 0.06, 10),
+        new THREE.Vector3(-3, 0.06, 10),
         new THREE.Vector3(3, 0.06, 2),
-        new THREE.Vector3(10, 0.06, -6),
-        new THREE.Vector3(21, 0.06, -8),
-        new THREE.Vector3(26, 0.06, 4),
-        new THREE.Vector3(19, 0.06, 16),
-        new THREE.Vector3(6, 0.06, 18),
+        new THREE.Vector3(10, 0.06, -5.5),
+        new THREE.Vector3(21, 0.06, -5.5),
+        new THREE.Vector3(27, 0.06, 4.5),
+        new THREE.Vector3(20, 0.06, 14.5),
+        new THREE.Vector3(6, 0.06, 17.5),
         new THREE.Vector3(-6, 0.06, 16),
       ],
       true
     );
 
-    const roadTubeGeo = new THREE.TubeGeometry(mainRouteCurve, 96, 1.85, 4, true);
-    roadTubeGeo.scale(1, 0.03, 1);
-    const roadMesh = new THREE.Mesh(roadTubeGeo, mats.roadMat);
-    roadMesh.position.y = 0.06;
-    roadMesh.receiveShadow = true;
-    scene.add(roadMesh);
+    // Flat multi-lane urban avenue ribbon + concrete sidewalk border (no bevel UV distortion)
+    const roadRibbon = buildRoadRibbonMesh(
+      mainRouteCurve,
+      2.45,
+      128,
+      mats.roadMat,
+      mats.concrete
+    );
+    scene.add(roadRibbon);
 
     const spurRoad = new THREE.Mesh(
-      new THREE.BoxGeometry(10, 0.05, 3.2),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })
+      new THREE.BoxGeometry(10, 0.05, 4.0),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85 })
     );
     spurRoad.position.set(-14, 0.05, 12);
     scene.add(spurRoad);
 
-    const movingTrucks: Array<{ mesh: THREE.Group; offset: number; speed: number }> = [
-      { mesh: buildDeliveryTruck(mats, 'store-navy', navyLiveryTex), offset: 0.05, speed: 0.038 },
-      { mesh: buildDeliveryTruck(mats, 'store-navy', navyLiveryTex), offset: 0.38, speed: 0.034 },
-      { mesh: buildDeliveryTruck(mats, 'sewa-white'), offset: 0.72, speed: 0.031 },
-    ];
-    for (const mt of movingTrucks) {
-      scene.add(mt.mesh);
+    // Signature Foto-3 Orange-Wood & Navy Boulevard Pergola Gateways across avenues
+    const pergolaSpots: Array<{ t: number }> = [{ t: 0.16 }, { t: 0.54 }, { t: 0.86 }];
+    for (const ps of pergolaSpots) {
+      mainRouteCurve.getPointAt(ps.t, _vec3A);
+      mainRouteCurve.getPointAt((ps.t + 0.01) % 1, _vec3B);
+      const pergola = buildBoulevardPergola(mats);
+      pergola.position.set(_vec3A.x, 0, _vec3A.z);
+      pergola.lookAt(_vec3B.x, 0, _vec3B.z);
+      scene.add(pergola);
     }
 
-    registerHitbox(2, 2, 4, 18, 4, 18, 3, 'Koridor Rute Cilegon – Serang');
+    // City Blocks lining the Jalan Raya corridor ("melewati kota-kota" — Kota Cilegon, Kab. Serang, Kota Serang)
+    const cityDistrictBlocks: Array<{
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      style: 'navy' | 'cream' | 'slate';
+    }> = [
+      // Central Urban Island Plaza (Kota Cilegon - Serang commercial corridor)
+      { x: 9.5, z: 6.2, w: 4.8, h: 5.2, d: 4.2, style: 'navy' },
+      { x: 15.2, z: 5.6, w: 4.4, h: 3.8, d: 3.8, style: 'cream' },
+      { x: 11.2, z: 1.0, w: 3.8, h: 3.2, d: 3.6, style: 'slate' },
+      // Roadside Kota Serang / Kramatwatu blocks north & south of the avenue
+      { x: 1.5, z: -8.5, w: 5.2, h: 4.6, d: 4.0, style: 'cream' },
+      { x: -4.5, z: -7.5, w: 4.2, h: 3.6, d: 3.8, style: 'navy' },
+      { x: 4.2, z: 24.5, w: 5.0, h: 4.4, d: 4.0, style: 'slate' },
+      { x: -3.2, z: 24.2, w: 4.2, h: 3.6, d: 3.8, style: 'cream' },
+    ];
+    for (const cb of cityDistrictBlocks) {
+      const building = buildCityBlockBuilding(mats, cb.w, cb.h, cb.d, cb.style);
+      building.position.set(cb.x, 0, cb.z);
+      scene.add(building);
+    }
+
+    // Moving Foto-1 INFORMA Container Trucks + Passing City Passenger Cars on the Jalan Raya
+    const movingVehicles: Array<{ mesh: THREE.Group; offset: number; speed: number }> = [
+      { mesh: buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft), offset: 0.04, speed: 0.036 },
+      { mesh: buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft), offset: 0.37, speed: 0.033 },
+      { mesh: buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft), offset: 0.71, speed: 0.031 },
+      { mesh: buildCityCar(mats, 'silver'), offset: 0.19, speed: 0.042 },
+      { mesh: buildCityCar(mats, 'navy'), offset: 0.53, speed: 0.04 },
+      { mesh: buildCityCar(mats, 'white'), offset: 0.87, speed: 0.041 },
+    ];
+    for (const mv of movingVehicles) {
+      scene.add(mv.mesh);
+    }
+
+    registerHitbox(4, 2.5, 4, 22, 5, 22, 3, 'Jalan Raya Lintas Kota Banten · Armada Informa');
 
     // =========================================================================
-    // ZONE 4: TERMINAL HUB & GANTRY CRANE (x = 26, z = -10)
+    // ZONE 4: GEDUNG TERMINAL FLAGSHIP INFORMA CILEGON CENTER MALL (Foto 4)
     // =========================================================================
     const hubGroup = new THREE.Group();
-    hubGroup.position.set(26, 0, -10);
+    hubGroup.position.set(26, 0, -13);
     scene.add(hubGroup);
 
-    const hubDeck = new THREE.Mesh(new THREE.BoxGeometry(24, 0.16, 20), mats.concrete);
+    const hubDeck = new THREE.Mesh(new THREE.BoxGeometry(27, 0.16, 17), mats.concrete);
     hubDeck.position.set(0, 0.08, 0);
     hubDeck.receiveShadow = true;
     hubGroup.add(hubDeck);
 
-    const gantryCrane = buildGantryCrane(mats);
-    gantryCrane.position.set(2, 0.16, 0);
-    hubGroup.add(gantryCrane);
+    // Grand INFORMA + INFORMA ELECTRONICS Showroom Terminal Building (Foto 4)
+    const terminalBuilding = buildInformaTerminalBuilding(
+      mats,
+      fasciaMainTex,
+      fasciaElecTex,
+      billboardTex0,
+      billboardTex1
+    );
+    terminalBuilding.position.set(-2.5, 0.16, -2.0);
+    hubGroup.add(terminalBuilding);
 
-    const containerGeo = new THREE.BoxGeometry(4.0, 1.65, 1.75);
+    // Adjacent container staging & dispatch bay next to Terminal Building
+    const containerGeo = new THREE.BoxGeometry(3.9, 1.65, 1.75);
     const containerCoords: Array<[number, number, number, THREE.Material]> = [
-      [-6.2, 0.98, -4.5, mats.fleetNavyPaint],
-      [-6.2, 2.63, -4.5, mats.whitePaint],
-      [-6.2, 0.98, -2.2, mats.slateMetal],
-      [-6.2, 0.98, 3.8, mats.fleetNavyPaint],
-      [-6.2, 0.98, 6.0, mats.statusReady],
+      [8.8, 0.98, -3.5, mats.fleetNavyPaint],
+      [8.8, 2.63, -3.5, mats.whitePaint],
+      [8.8, 0.98, -1.2, mats.fleetNavyPaint],
     ];
     for (const [cx, cy, cz, cMat] of containerCoords) {
       const c = new THREE.Mesh(containerGeo, cMat);
@@ -548,58 +667,98 @@ export function LogisticsWorld3D({
       hubGroup.add(c);
     }
 
-    const hubTruck = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
-    hubTruck.position.set(2, 0.16, 6.2);
+    const hubTruck = buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft);
+    hubTruck.position.set(8.8, 0.16, 3.6);
     hubTruck.rotation.y = Math.PI / 2;
     hubGroup.add(hubTruck);
 
-    registerHitbox(26, 4, -10, 22, 9, 18, 4, 'Terminal Hub & Armada Ekspedisi');
+    registerHitbox(26, 4.5, -13, 25, 9, 16, 4, 'Gedung Terminal Informa Cilegon Center Mall');
 
     // =========================================================================
-    // ZONE 5: CUSTOMER & STORE DISTRICT (x = 23, z = 18)
+    // ZONE 5: PERUMAHAN CUSTOMER CLUSTER (Foto 5)
     // =========================================================================
     const cityGroup = new THREE.Group();
-    cityGroup.position.set(23, 0, 18);
+    cityGroup.position.set(23, 0, 21);
     scene.add(cityGroup);
 
-    const cityPlaza = new THREE.Mesh(new THREE.BoxGeometry(22, 0.12, 18), mats.concrete);
-    cityPlaza.position.set(0, 0.06, 0);
-    cityPlaza.receiveShadow = true;
-    cityGroup.add(cityPlaza);
+    // Landscaped residential cluster ground & central boulevard road
+    const clusterPad = new THREE.Mesh(new THREE.BoxGeometry(28, 0.1, 20), mats.concrete);
+    clusterPad.position.set(0, 0.05, 0);
+    clusterPad.receiveShadow = true;
+    cityGroup.add(clusterPad);
 
-    const b1 = buildModernStoreBuilding(mats, 5.2, 8.2, 4.6, 'navy-tower');
-    b1.position.set(4.5, 0.12, -2.5);
-    cityGroup.add(b1);
+    const clusterStreet = new THREE.Mesh(
+      new THREE.BoxGeometry(26, 0.04, 4.8),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85 })
+    );
+    clusterStreet.position.set(0, 0.11, 0);
+    cityGroup.add(clusterStreet);
 
-    const b2 = buildModernStoreBuilding(mats, 4.8, 4.8, 4.2, 'cream-store');
-    b2.position.set(-2.5, 0.12, -2.8);
-    cityGroup.add(b2);
+    // Central garden & water park feature like Foto 3 & 5
+    const parkLawn = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 0.06, 4.6),
+      mats.foliageLight
+    );
+    parkLawn.position.set(9.5, 0.12, -5.8);
+    cityGroup.add(parkLawn);
 
-    const b3 = buildModernStoreBuilding(mats, 4.4, 3.6, 3.8, 'glass-hub');
-    b3.position.set(-4.2, 0.12, 3.6);
-    cityGroup.add(b3);
+    const parkPond = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.08, 2.6), mats.water);
+    parkPond.position.set(9.5, 0.14, -5.8);
+    cityGroup.add(parkPond);
 
-    const customerTruck = buildDeliveryTruck(mats, 'store-navy', navyLiveryTex);
-    customerTruck.position.set(2.5, 0.12, 4.6);
-    customerTruck.rotation.y = -Math.PI / 3;
+    // North row: 3 modern pitched-gable cluster homes facing street (+Z)
+    const northHomes: Array<[number, boolean]> = [
+      [-9.0, false],
+      [-3.4, true],
+      [2.2, false],
+    ];
+    for (const [hx, mirror] of northHomes) {
+      const h = buildClusterHouse(mats, mirror);
+      h.position.set(hx, 0.1, -6.2);
+      cityGroup.add(h);
+    }
+
+    // South row: 3 modern pitched-gable cluster homes facing street (-Z)
+    const southHomes: Array<[number, boolean]> = [
+      [-9.0, true],
+      [-3.4, false],
+      [2.2, true],
+    ];
+    for (const [hx, mirror] of southHomes) {
+      const h = buildClusterHouse(mats, mirror);
+      h.position.set(hx, 0.1, 6.2);
+      h.rotation.y = Math.PI;
+      cityGroup.add(h);
+    }
+
+    // Parked family SUV + Foto-1 INFORMA delivery truck unloading at homeowner's cluster!
+    const suvParked = buildCityCar(mats, 'white');
+    suvParked.position.set(-8.8, 0.12, -2.9);
+    suvParked.rotation.y = Math.PI / 2;
+    cityGroup.add(suvParked);
+
+    const customerTruck = buildDeliveryTruck(mats, 'store-navy', wrapTexRight, wrapTexLeft);
+    customerTruck.position.set(5.4, 0.12, 0.2);
+    customerTruck.rotation.y = Math.PI / 2;
     cityGroup.add(customerTruck);
 
-    registerHitbox(23, 4, 18, 20, 9, 16, 5, 'Zona Pengiriman Customer');
+    registerHitbox(23, 4, 21, 26, 9, 19, 5, 'Perumahan Customer Cluster · Delivery Selesai');
 
     // =========================================================================
-    // STREET LAMPS & LANDSCAPING TREES
+    // STREET LAMPS, PALM TREES & SHADE TREES (Cleanly offset onto curbs)
     // =========================================================================
     const lampCoords: Array<[number, number, number]> = [
-      [-15, 13.8, -Math.PI / 2],
-      [-5, 13.2, -Math.PI / 2],
-      [2, 5.4, Math.PI / 4],
-      [11, -2.8, Math.PI / 4],
-      [19, -5.2, Math.PI / 2],
-      [24, 5.2, Math.PI],
-      [17, 13.2, -Math.PI * 0.7],
-      [6, 15.2, -Math.PI / 2],
-      [-12, -1.5, 0],
-      [29, 11.5, -Math.PI / 2],
+      [-15.5, 16.0, -Math.PI / 2],
+      [-5.5, 19.8, -Math.PI / 2],
+      [6.2, 21.4, -Math.PI / 2],
+      [15.8, 17.5, Math.PI * 0.75],
+      [30.5, 4.5, Math.PI],
+      [14.2, -10.8, Math.PI / 2],
+      [8.5, -9.2, Math.PI / 2],
+      [-2.8, 6.2, Math.PI / 4],
+      [-12.0, -2.0, 0],
+      [14.2, 17.8, -Math.PI / 2],
+      [28.5, 17.8, -Math.PI / 2],
     ];
     for (const [lx, lz, lrot] of lampCoords) {
       const lamp = buildStreetLamp(mats);
@@ -608,19 +767,35 @@ export function LogisticsWorld3D({
       scene.add(lamp);
     }
 
+    const palmCoords: Array<[number, number, number]> = [
+      [-11.5, 17.5, 0.95],
+      [0.5, 19.5, 1.05],
+      [12.5, 19.2, 0.92],
+      [29.5, -5.2, 1.0],
+      [16.5, -9.2, 0.95],
+      [34.5, 17.5, 1.05],
+      [34.5, 24.5, 0.9],
+      [11.5, 11.2, 0.92],
+      [6.0, -1.5, 1.0],
+    ];
+    for (const [px, pz, ps] of palmCoords) {
+      const palm = buildPalmTree(mats, ps);
+      palm.position.set(px, 0, pz);
+      scene.add(palm);
+    }
+
     const treeCoords: Array<[number, number, number]> = [
       [-37, -6, 1.05],
       [-38, 2, 0.9],
       [-36, 14, 1.15],
       [-14, -7, 0.95],
-      [-6, -9, 1.1],
-      [6, -13, 0.85],
-      [11, 8, 1.0],
-      [-2, 24, 1.15],
-      [10, 24, 0.92],
-      [35, 11, 1.05],
-      [35, 25, 0.9],
-      [12, -20, 1.1],
+      [-9, -11, 1.05],
+      [6, -13, 0.9],
+      [-2, 27, 1.1],
+      [9, 27, 0.95],
+      [38, 10, 1.05],
+      [38, 28, 0.95],
+      [10, -20, 1.1],
     ];
     for (const [tx, tz, ts] of treeCoords) {
       const tree = buildTree(mats, ts);
@@ -651,7 +826,7 @@ export function LogisticsWorld3D({
       zoomBy: (factor: number) => {
         cameraAnimating = false;
         _vec3A.subVectors(camera.position, controls.target);
-        const len = THREE.MathUtils.clamp(_vec3A.length() * factor, 12, 78);
+        const len = THREE.MathUtils.clamp(_vec3A.length() * factor, 12, 82);
         _vec3A.setLength(len);
         camera.position.copy(controls.target).add(_vec3A);
         controls.update();
@@ -724,7 +899,6 @@ export function LogisticsWorld3D({
       renderer.compile(scene, camera);
     }
 
-    const craneTrolley = gantryCrane.getObjectByName('craneTrolley');
     let lastTimeMs = performance.now();
     const startTimeMs = lastTimeMs;
     let frameId = 0;
@@ -776,46 +950,41 @@ export function LogisticsWorld3D({
       keyLight.color.copy(_daySunColor).lerp(_nightMoonColor, currentNight);
       keyLight.intensity = THREE.MathUtils.lerp(2.4, 0.65, currentNight);
 
-      // Subtle living rim shimmer across the #13447C fleet clearcoat
       const beaconPulse = 0.85 + Math.sin(elapsed * 2.6) * 0.25;
       rimLight.intensity = THREE.MathUtils.lerp(1.0, 1.55, currentNight) + Math.sin(elapsed * 0.9) * 0.08;
 
-      warehouseInteriorLight.intensity = THREE.MathUtils.lerp(0.8, 28, currentNight);
-      dockApronLight.intensity = THREE.MathUtils.lerp(0, 22, currentNight);
-      highwayLoopLight.intensity = THREE.MathUtils.lerp(0, 18, currentNight);
-      terminalHubLight.intensity = THREE.MathUtils.lerp(0, 22, currentNight);
-      customerPlazaLight.intensity = THREE.MathUtils.lerp(0, 24, currentNight);
+      warehouseInteriorLight.intensity = THREE.MathUtils.lerp(0.8, 18, currentNight);
+      dockApronLight.intensity = THREE.MathUtils.lerp(0, 14, currentNight);
+      avenueLoopLight.intensity = THREE.MathUtils.lerp(0, 12, currentNight);
+      terminalHubLight.intensity = THREE.MathUtils.lerp(0, 16, currentNight);
+      residentialPlazaLight.intensity = THREE.MathUtils.lerp(0, 16, currentNight);
 
       mats.headlightGlow.emissiveIntensity = THREE.MathUtils.lerp(0.45, 3.6, currentNight);
       mats.taillightGlow.emissiveIntensity = THREE.MathUtils.lerp(0.3, 2.6, currentNight);
       mats.headlightBeam.opacity = currentNight * 0.22;
       mats.lampBulbGlow.emissiveIntensity = THREE.MathUtils.lerp(0.15, 3.2, currentNight);
       mats.lampPoolGlow.opacity = currentNight * 0.48;
-      mats.windowGlow.emissiveIntensity = THREE.MathUtils.lerp(0.06, 2.2, currentNight);
+      mats.windowGlow.emissiveIntensity = THREE.MathUtils.lerp(0.08, 2.2, currentNight);
       mats.beaconGlow.emissiveIntensity = THREE.MathUtils.lerp(0.35, 2.6, currentNight) * beaconPulse;
       renderer.toneMappingExposure = THREE.MathUtils.lerp(1.12, 1.28, currentNight);
 
-      // Animate moving #13447C trucks along spline
-      for (const mt of movingTrucks) {
-        const t = (elapsed * mt.speed + mt.offset) % 1;
+      // Animate Foto-1 INFORMA trucks and passing urban cars along the Jalan Raya
+      for (const mv of movingVehicles) {
+        const t = (elapsed * mv.speed + mv.offset) % 1;
         const lookT = (t + 0.012) % 1;
         mainRouteCurve.getPointAt(t, _vec3A);
         mainRouteCurve.getPointAt(lookT, _vec3B);
-        mt.mesh.position.copy(_vec3A);
-        mt.mesh.lookAt(_vec3B);
+        mv.mesh.position.copy(_vec3A);
+        mv.mesh.lookAt(_vec3B);
       }
 
       forkliftA.position.z = Math.sin(elapsed * 0.7) * 3.4;
       forkliftA.rotation.y = Math.cos(elapsed * 0.7) >= 0 ? 0 : Math.PI;
       forkliftB.position.z = -Math.sin(elapsed * 0.55) * 3.2;
 
-      if (craneTrolley) {
-        craneTrolley.position.x = Math.sin(elapsed * 0.45) * 3.6;
-      }
-
       // Smooth cutaway roof lift for Scene 2
       currentRoofLift = THREE.MathUtils.damp(currentRoofLift, desiredRoofLift, 6, dt);
-      roofGroup.position.y = currentRoofLift * 6.5;
+      roofGroup.position.y = currentRoofLift * 7.2;
       roofGroup.visible = currentRoofLift < 0.92;
 
       // Smooth camera transition
@@ -878,13 +1047,13 @@ export function LogisticsWorld3D({
   return (
     <div
       className={`relative w-full h-screen overflow-hidden select-none transition-colors duration-500 ${
-        effectiveNight ? 'bg-[#07101E]' : 'bg-[#E8EEF5]'
+        effectiveNight ? 'bg-[#050B16]' : 'bg-[#E8EEF5]'
       }`}
       data-testid="world-3d-root"
       data-scene={activeScene}
       data-lighting={effectiveNight ? 'night' : 'day'}
     >
-      {/* Top Bar Contract: 3 clean zones matching Video 1, harmonized to #13447C */}
+      {/* Top Bar Contract: Informa Cilegon Center Mall */}
       <header
         className={`relative z-20 flex items-center justify-between gap-8 px-6 lg:px-10 h-16 border-b transition-colors duration-500 ${
           effectiveNight
@@ -897,11 +1066,11 @@ export function LogisticsWorld3D({
           onClick={() => onSelectScene(1)}
           className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#13447C] rounded-md"
         >
-          <span className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-[#13447C] text-white font-display font-bold text-sm">
-            CD
+          <span className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-[#13447C] text-white font-display font-bold text-xs">
+            IN
           </span>
           <span className="text-lg font-display font-bold tracking-tight">
-            Cilegon DO
+            Informa Cilegon
           </span>
         </button>
 
@@ -1009,13 +1178,13 @@ export function LogisticsWorld3D({
             effectiveNight ? 'text-sky-300' : 'text-[#13447C]'
           }`}
         >
-          ST Cilegon &amp; IE Cilegon · Real-Time Delivery Monitor
+          Informa Cilegon Center Mall · {syncSource === 'google-sheets-live' ? 'Live Google Sheet' : 'Real-Time Monitor'}
         </p>
         <h1 className="mt-2 text-2xl lg:text-3xl font-display font-bold leading-tight text-balance">
           Monitoring Delivery Order Store dari Gudang hingga Customer
         </h1>
         <p className={`mt-3 text-sm leading-relaxed ${mutedText}`}>
-          Armada biru #13447C dengan pencahayaan siang/malam otomatis, pemantauan rute Banten, rekapitulasi wilayah, dan notifikasi WhatsApp.
+          Armada container Informa, jalur kota Banten, terminal flagship, dan perumahan cluster dengan sinkronisasi Google Sheet otomatis setiap 15 detik.
         </p>
 
         <div
@@ -1163,8 +1332,8 @@ export function LogisticsWorld3D({
                       : preset.id === 3
                         ? Compass
                         : preset.id === 4
-                          ? Box
-                          : MapPin;
+                          ? Building2
+                          : Home;
                 return (
                   <button
                     key={preset.id}
