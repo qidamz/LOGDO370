@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   escapeSheetTitleForA1,
   extractSpreadsheetIdFromInput,
+  getOperationalDateTabs,
   parseSpreadsheetMeta,
   selectPreferredLogbookTab,
 } from './googleSheetsApi';
@@ -40,3 +41,39 @@ test('parseSpreadsheetMeta and selectPreferredLogbookTab dynamically discover sh
     'USER_AKUN'
   );
 });
+
+test('selectPreferredLogbookTab prioritizes active date tabs and skips LOG_BOOK, USER AKUN, and WA OUTBOX', () => {
+  const meta = parseSpreadsheetMeta({
+    spreadsheetId: 'sheet-2',
+    properties: { title: 'DO Monitor' },
+    sheets: [
+      { properties: { sheetId: 1, title: 'LOG_BOOK' } },
+      { properties: { sheetId: 2, title: 'USER AKUN' } },
+      { properties: { sheetId: 3, title: 'WA OUTBOX' } },
+      { properties: { sheetId: 4, title: '01.12.2026' } },
+      { properties: { sheetId: 5, title: '15.12.2026' } },
+    ],
+  });
+
+  const dateTabs = getOperationalDateTabs(meta.sheets);
+  assert.equal(dateTabs.length, 2);
+  assert.equal(dateTabs[0].tab.title, '15.12.2026');
+  assert.equal(dateTabs[1].tab.title, '01.12.2026');
+
+  // Matches today's date when available
+  const matchToday = selectPreferredLogbookTab(
+    meta.sheets,
+    null,
+    new Date(2026, 11, 1)
+  );
+  assert.equal(matchToday?.title, '01.12.2026');
+
+  // Otherwise picks latest date tab, never LOG_BOOK / USER AKUN / WA OUTBOX
+  const latest = selectPreferredLogbookTab(
+    meta.sheets,
+    null,
+    new Date(2026, 11, 20)
+  );
+  assert.equal(latest?.title, '15.12.2026');
+});
+

@@ -7,6 +7,7 @@ import {
   Truck,
 } from 'lucide-react';
 import type {
+  ActiveSheetPeriod,
   DOStage,
   DashboardStats,
   DeliveryOrder,
@@ -23,12 +24,14 @@ interface StoreOverviewPanelProps {
   stats: DashboardStats;
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
+  activePeriod: ActiveSheetPeriod;
 }
 
 export function StoreOverviewPanel({
   stats,
   selectedDay,
   onSelectDay,
+  activePeriod,
 }: StoreOverviewPanelProps) {
   const daysWithData = stats.dailyVolume.filter((d) => d.totalDo > 0).slice(0, 8);
   const arcRadius = 38;
@@ -46,7 +49,9 @@ export function StoreOverviewPanel({
           Store Overview
         </h2>
         <span className="text-[11px] text-slate-400 tabular-nums">
-          {selectedDay ? `Tgl ${String(selectedDay).padStart(2, '0')} Des` : 'Semua Hari'}
+          {selectedDay
+            ? `Tgl ${String(selectedDay).padStart(2, '0')} ${activePeriod.monthShort} ${activePeriod.year}`
+            : activePeriod.label}
         </span>
       </div>
 
@@ -99,7 +104,7 @@ export function StoreOverviewPanel({
                   key={d.day}
                   type="button"
                   onClick={() => onSelectDay(active ? null : d.day)}
-                  title={`${d.label} Des: ${d.totalDo} DO`}
+                  title={`${d.label} ${activePeriod.monthShort} ${activePeriod.year}: ${d.totalDo} DO`}
                   className={`h-6 rounded-full text-[10px] font-mono font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-sky-400 text-slate-950 font-bold'
@@ -425,12 +430,14 @@ interface DailyDispatchChartProps {
   stats: DashboardStats;
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
+  activePeriod: ActiveSheetPeriod;
 }
 
 export function DailyDispatchChart({
   stats,
   selectedDay,
   onSelectDay,
+  activePeriod,
 }: DailyDispatchChartProps) {
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const maxKoli = Math.max(
@@ -441,18 +448,18 @@ export function DailyDispatchChart({
 
   return (
     <section
-      aria-label="Volume Pengiriman Harian Desember"
+      aria-label={`Volume Pengiriman Harian ${activePeriod.monthName} ${activePeriod.year}`}
       className="rounded-2xl bg-[#101B25]/90 border border-white/10 p-4 flex flex-col justify-between"
     >
       <div className="flex items-center justify-between gap-2 mb-2">
         <div>
           <h3 className="text-xs font-display font-semibold text-white">
-            Jadwal Kirim Desember
+            Jadwal Kirim {activePeriod.monthName} {activePeriod.year}
           </h3>
           <p className="text-[11px] text-slate-400">
             {activeHover
-              ? `Tgl ${activeHover.label} Des · ${activeHover.totalDo} DO (${activeHover.totalKoli} Koli)`
-              : 'Klik batang tanggal untuk filter peta & logbook'}
+              ? `Tgl ${activeHover.label} ${activePeriod.monthShort} ${activePeriod.year} · ${activeHover.totalDo} DO (${activeHover.totalKoli} Koli)`
+              : `Sheet aktif: ${activePeriod.tabTitle} · Klik tanggal untuk filter`}
           </p>
         </div>
         {selectedDay && (
@@ -482,7 +489,7 @@ export function DailyDispatchChart({
               onMouseEnter={() => setHoveredDay(point.day)}
               onMouseLeave={() => setHoveredDay(null)}
               onClick={() => onSelectDay(isSelected ? null : point.day)}
-              aria-label={`Tanggal ${point.label} Desember: ${point.totalDo} DO`}
+              aria-label={`Tanggal ${point.label} ${activePeriod.monthName} ${activePeriod.year}: ${point.totalDo} DO`}
               className="flex-1 h-full flex flex-col items-center justify-end group cursor-pointer"
             >
               <div
@@ -503,10 +510,12 @@ export function DailyDispatchChart({
       </div>
 
       <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
-        <span>01 Des</span>
-        <span>10 Des</span>
-        <span>20 Des</span>
-        <span>31 Des</span>
+        <span>01 {activePeriod.monthShort}</span>
+        <span>10 {activePeriod.monthShort}</span>
+        <span>20 {activePeriod.monthShort}</span>
+        <span>
+          {String(activePeriod.daysInMonth).padStart(2, '0')} {activePeriod.monthShort}
+        </span>
       </div>
     </section>
   );

@@ -14,13 +14,21 @@ import {
   computeOrdersSignature,
   geocodeAddressBanten,
   getNextStage,
+  isExcludedLogBookTab,
+  isExcludedMetaSheet,
+  isUserAccountTab,
+  isWaOutboxTab,
+  normalizeDeliveryDateCell,
   normalizeDoStatus,
   normalizeIndonesianPhone,
   parseCsvRows,
   parseLogbookCsv,
   parseLogbookRowsWithMeta,
+  parseSheetTabDate,
   parseUserAccountRows,
   parseUserAccounts,
+  parseWaOutboxRows,
+  resolveActiveSheetPeriod,
 } from './sheetParser';
 
 test('parseUserAccounts parses USER_AKUN CSV correctly', () => {
@@ -231,4 +239,61 @@ test('colIndexToLetter and parseLogbookRowsWithMeta track exact Google Sheets co
   assert.equal(accounts.length, 2);
   assert.equal(accounts[1].role, 'Store Logistics Lead');
 });
+
+test('parseSheetTabDate and isExcludedMetaSheet support dynamic dates and exclude system sheets', () => {
+  assert.equal(isUserAccountTab('USER AKUN'), true);
+  assert.equal(isUserAccountTab('USER_AKUN'), true);
+  assert.equal(isWaOutboxTab('WA OUTBOX'), true);
+  assert.equal(isWaOutboxTab('WA_OUTBOX'), true);
+  assert.equal(isExcludedLogBookTab('LOG_BOOK'), true);
+  assert.equal(isExcludedMetaSheet('LOG BOOK'), true);
+  assert.equal(isExcludedMetaSheet('01.12.2026'), false);
+
+  assert.equal(parseSheetTabDate('LOG_BOOK'), null);
+  assert.equal(parseSheetTabDate('USER AKUN'), null);
+  assert.equal(parseSheetTabDate('WA OUTBOX'), null);
+
+  const dec = parseSheetTabDate('01.12.2026');
+  assert.ok(dec);
+  assert.equal(dec.day, 1);
+  assert.equal(dec.month, 12);
+  assert.equal(dec.year, 2026);
+  assert.equal(dec.monthName, 'Desember');
+  assert.equal(dec.daysInMonth, 31);
+  assert.equal(dec.isoDate, '2026-12-01');
+  assert.equal(dec.label, '01 Desember 2026');
+
+  const febLeap = parseSheetTabDate('15-02-2028');
+  assert.ok(febLeap);
+  assert.equal(febLeap.daysInMonth, 29);
+  assert.equal(febLeap.monthName, 'Februari');
+
+  const jan = parseSheetTabDate('JANUARI 2027');
+  assert.ok(jan);
+  assert.equal(jan.day, null);
+  assert.equal(jan.month, 1);
+  assert.equal(jan.year, 2027);
+  assert.equal(jan.label, 'Januari 2027');
+
+  assert.equal(normalizeDeliveryDateCell('15/01/2027', '2027-01-01'), '2027-01-15');
+  assert.equal(normalizeDeliveryDateCell('', '2027-01-01'), '2027-01-01');
+
+  const resolved = resolveActiveSheetPeriod('05.01.2027', []);
+  assert.equal(resolved.monthName, 'Januari');
+  assert.equal(resolved.year, 2027);
+  assert.equal(resolved.isoDate, '2027-01-05');
+});
+
+test('parseWaOutboxRows parses WA OUTBOX history rows accurately', () => {
+  const outbox = parseWaOutboxRows([
+    ['WAKTU', 'NOMOR DO', 'NAMA CUSTOMER', 'NO WA', 'PESAN', 'STATUS'],
+    ['2026-12-01 09:15', 'F2.XK.000576', 'EVA SELIA', '081234567890', 'Barang Siap Kirim', 'TERKIRIM'],
+    ['2026-12-01 10:00', 'F2.XK.000577', 'BUDI', '081298765432', 'Barang Sudah Diterima', 'QUEUE'],
+  ]);
+  assert.equal(outbox.length, 2);
+  assert.equal(outbox[0].noDo, 'F2.XK.000577');
+  assert.equal(outbox[0].status, 'antrean');
+  assert.equal(outbox[1].status, 'terkirim');
+});
+
 

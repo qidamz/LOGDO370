@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { APIProvider } from '@vis.gl/react-google-maps';
 import {
   AuthLoadingScreen,
   GoogleConnectScreen,
@@ -32,6 +33,7 @@ import {
   createNewLogbookSpreadsheet,
   fetchSheetValues,
   fetchSpreadsheetMeta,
+  getOperationalDateTabs,
   listDriveSpreadsheets,
   selectPreferredLogbookTab,
   updateSheetCellRange,
@@ -54,8 +56,14 @@ import {
   buildWhatsAppMessage,
   computeDashboardStats,
   computeOrdersSignature,
+  isExcludedMetaSheet,
+  isUserAccountTab,
+  isWaOutboxTab,
   parseLogbookRowsWithMeta,
+  parseSheetTabDate,
   parseUserAccountRows,
+  parseWaOutboxRows,
+  resolveActiveSheetPeriod,
 } from './utils/sheetParser';
 
 const DEFAULT_RULES: WhatsAppRules = {
@@ -141,8 +149,15 @@ export default function App() {
   );
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   const orderSignatureRef = useRef<string>('');
+
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -192,12 +207,16 @@ export default function App() {
           throw new Error('Spreadsheet tidak memiliki tab sheet yang dapat dibaca.');
         }
 
+        const tabDate = parseSheetTabDate(chosenTab.title);
         const values = await fetchSheetValues(
           token,
           meta.spreadsheetId,
           chosenTab.title
         );
-        const parsed = parseLogbookRowsWithMeta(values);
+        const parsed = parseLogbookRowsWithMeta(
+          values,
+          tabDate?.isoDate ?? '2026-12-01'
+        );
 
         const nextSig = computeOrdersSignature(parsed.orders);
         const changed = nextSig !== orderSignatureRef.current;
@@ -215,10 +234,8 @@ export default function App() {
         );
         setLastSyncedAt(new Date().toISOString());
 
-        // Optional USER_AKUN tab read if present in the spreadsheet
-        const userTab = meta.sheets.find(
-          (s) => s.title.toUpperCase() === 'USER_AKUN'
-        );
+        // Optional USER AKUN / USER_AKUN tab read if present in the spreadsheet
+        const userTab = meta.sheets.find((s) => isUserAccountTab(s.title));
         if (userTab) {
           try {
             const userRows = await fetchSheetValues(
@@ -239,6 +256,30 @@ export default function App() {
             }
           } catch {
             // Optional operator tab read failure does not block DO monitoring
+          }
+        }
+
+        // Optional WA OUTBOX / WA_OUTBOX tab read if present in the spreadsheet
+        const outboxTab = meta.sheets.find((s) => isWaOutboxTab(s.title));
+        if (outboxTab) {
+          try {
+            const outboxRows = await fetchSheetValues(
+              token,
+              meta.spreadsheetId,
+              outboxTab.title,
+              'A1:G100'
+            );
+            const parsedNotifs = parseWaOutboxRows(outboxRows);
+            if (parsedNotifs.length > 0) {
+              setNotifications((prev) => {
+                const localUnsaved = prev.filter(
+                  (n) => !n.id.startsWith('outbox-')
+                );
+                return [...localUnsaved, ...parsedNotifs].slice(0, 60);
+              });
+            }
+          } catch {
+            // Optional WA outbox read failure does not block DO monitoring
           }
         }
 
@@ -396,9 +437,22 @@ export default function App() {
     };
   }, [isCheckingAuth, needsAuth, syncFromGoogleSheets]);
 
+  const activePeriod = useMemo(
+    () => resolveActiveSheetPeriod(activeTabTitle, orders),
+    [activeTabTitle, orders]
+  );
+
+  const operationalTabs = useMemo(() => {
+    if (!activeMeta) return [];
+    const dateTabs = getOperationalDateTabs(activeMeta.sheets).map((d) => d.tab);
+    if (dateTabs.length > 0) return dateTabs;
+    return activeMeta.sheets.filter((s) => !isExcludedMetaSheet(s.title));
+  }, [activeMeta]);
+
   const stats = useMemo(
-    () => computeDashboardStats(orders, selectedDay),
-    [orders, selectedDay]
+    () =>
+      computeDashboardStats(orders, selectedDay, activePeriod.daysInMonth),
+    [orders, selectedDay, activePeriod.daysInMonth]
   );
 
   // Queue Google Sheets stage update behind explicit user confirmation dialog
@@ -415,7 +469,7 @@ export default function App() {
       order,
       nextStage,
       spreadsheetTitle: activeMeta?.title ?? activeSpreadsheetId,
-      sheetTitle: activeTabTitle || 'LOGBOOK_DATA',
+      sheetTitle: activeTabTitle || operationalTabs[0]?.title || 'Sheet1',
       cellRange,
     });
   };
@@ -437,7 +491,7 @@ export default function App() {
       type: 'append_order',
       payload,
       spreadsheetTitle: activeMeta?.title ?? activeSpreadsheetId,
-      sheetTitle: activeTabTitle || 'LOGBOOK_DATA',
+      sheetTitle: activeTabTitle || operationalTabs[0]?.title || 'Sheet1',
     });
   };
 
@@ -631,8 +685,42 @@ export default function App() {
           },
         ];
 
+  const mapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '';
+
   return (
-    <>
+    <APIProvider
+      apiKey={mapsApiKey}
+      language="id"
+      region="ID"
+      libraries={['marker', 'routes']}
+    >
+      {mapsQuotaExceeded && (
+        <div
+          role="alert"
+          className="sticky top-0 z-[100] w-full bg-amber-50 border-b border-amber-300 px-4 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2 shadow-sm"
+        >
+          <span>
+            <strong>Kuota Demo Google Maps API Habis:</strong> Peta Google Maps sementara tidak dapat dimuat karena batas kuota demo.{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-900 hover:text-amber-700"
+            >
+              Pelajari cara menggunakan API Key pribadi
+            </a>
+            .
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaExceeded(false)}
+            className="px-2 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-medium cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       {viewMode === 'world3d' ? (
         <LogisticsWorld3D
           orders={orders}
@@ -641,6 +729,7 @@ export default function App() {
           syncSource="google-sheets-live"
           activeSheetTitle={activeMeta?.title}
           activeTabTitle={activeTabTitle}
+          activePeriodLabel={activePeriod.label}
           userEmail={googleUser?.email}
           loadingSheet={loadingSheet}
           sheetError={sheetError}
@@ -662,6 +751,12 @@ export default function App() {
         <DashboardOS
           orders={orders}
           stats={stats}
+          activePeriod={activePeriod}
+          operationalTabs={operationalTabs}
+          onSelectTab={(tabTitle) => {
+            setSelectedDay(null);
+            void loadSpreadsheet(activeSpreadsheetId, tabTitle);
+          }}
           accounts={effectiveAccounts}
           activeOperator={activeOperator}
           onSwitchOperator={setActiveOperator}
@@ -707,10 +802,12 @@ export default function App() {
         activeTabTitle={activeTabTitle}
         onRefreshDriveFiles={loadDriveFiles}
         onSelectSpreadsheet={async (id, preferredTab) => {
+          setSelectedDay(null);
           await loadSpreadsheet(id, preferredTab ?? null);
           setDriveModalOpen(false);
         }}
         onSelectTab={async (tabTitle) => {
+          setSelectedDay(null);
           await loadSpreadsheet(activeSpreadsheetId, tabTitle);
           setDriveModalOpen(false);
         }}
@@ -727,6 +824,6 @@ export default function App() {
           if (!mutationBusy) setPendingMutation(null);
         }}
       />
-    </>
+    </APIProvider>
   );
 }

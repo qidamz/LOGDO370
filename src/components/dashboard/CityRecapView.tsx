@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type {
+  ActiveSheetPeriod,
   CityCategory,
   CityContributionPoint,
   DeliveryOrder,
@@ -22,6 +23,7 @@ import {
 
 interface CityRecapViewProps {
   orders: DeliveryOrder[];
+  activePeriod: ActiveSheetPeriod;
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
   onInspectOrder: (order: DeliveryOrder) => void;
@@ -40,6 +42,7 @@ const CITY_COLORS: Record<CityCategory, string> = {
 
 export function CityRecapView({
   orders,
+  activePeriod,
   selectedDay,
   onSelectDay,
   onInspectOrder,
@@ -61,9 +64,13 @@ export function CityRecapView({
   const scopeLabel =
     selectedCity === 'all'
       ? selectedDay
-        ? `Tgl ${String(selectedDay).padStart(2, '0')} Des 2026`
-        : 'Semua Wilayah (Des 2026)'
-      : `${selectedCity}${selectedDay ? ` · Tgl ${String(selectedDay).padStart(2, '0')} Des` : ''}`;
+        ? `Tgl ${String(selectedDay).padStart(2, '0')} ${activePeriod.monthShort} ${activePeriod.year}`
+        : `Semua Wilayah (${activePeriod.monthShort} ${activePeriod.year})`
+      : `${selectedCity}${
+          selectedDay
+            ? ` · Tgl ${String(selectedDay).padStart(2, '0')} ${activePeriod.monthShort}`
+            : ` · ${activePeriod.monthShort} ${activePeriod.year}`
+        }`;
 
   const maxDo = Math.max(1, ...contributions.map((c) => c.totalDo));
 
@@ -112,10 +119,12 @@ export function CityRecapView({
               }
               className="px-2.5 py-1.5 text-xs font-mono rounded-lg bg-[#09121A] border border-white/15 text-slate-100 focus:outline-none focus:border-sky-400"
             >
-              <option value="">Semua (01–31 Des)</option>
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+              <option value="">
+                Semua (01–{String(activePeriod.daysInMonth).padStart(2, '0')} {activePeriod.monthShort} {activePeriod.year})
+              </option>
+              {Array.from({ length: activePeriod.daysInMonth }, (_, i) => i + 1).map((d) => (
                 <option key={d} value={d}>
-                  {String(d).padStart(2, '0')}.12.26
+                  {String(d).padStart(2, '0')}.{String(activePeriod.month).padStart(2, '0')}.{activePeriod.year}
                 </option>
               ))}
             </select>

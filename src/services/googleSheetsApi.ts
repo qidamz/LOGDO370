@@ -1,4 +1,10 @@
+import {
+  isExcludedLogBookTab,
+  isExcludedMetaSheet,
+  parseSheetTabDate,
+} from '../utils/sheetParser';
 import type {
+  ActiveSheetPeriod,
   DriveSpreadsheetItem,
   SheetTabInfo,
   SpreadsheetMeta,
@@ -53,19 +59,67 @@ export function parseSpreadsheetMeta(raw: {
   };
 }
 
+export function getOperationalDateTabs(
+  sheets: SheetTabInfo[]
+): Array<{ tab: SheetTabInfo; period: ActiveSheetPeriod }> {
+  return sheets
+    .filter((s) => !isExcludedMetaSheet(s.title))
+    .map((tab) => ({ tab, period: parseSheetTabDate(tab.title) }))
+    .filter(
+      (item): item is { tab: SheetTabInfo; period: ActiveSheetPeriod } =>
+        item.period !== null
+    )
+    .sort((a, b) => {
+      const scoreA =
+        a.period.year * 10000 + a.period.month * 100 + (a.period.day ?? 1);
+      const scoreB =
+        b.period.year * 10000 + b.period.month * 100 + (b.period.day ?? 1);
+      return scoreB - scoreA;
+    });
+}
+
 export function selectPreferredLogbookTab(
   sheets: SheetTabInfo[],
-  preferredTabName?: string | null
+  preferredTabName?: string | null,
+  referenceDate: Date = new Date()
 ): SheetTabInfo | null {
   if (sheets.length === 0) return null;
   if (preferredTabName) {
     const exact = sheets.find((s) => s.title === preferredTabName);
     if (exact) return exact;
   }
-  const logbookMatch = sheets.find((s) =>
-    /LOGBOOK|DO|DELIVERY|DATA/i.test(s.title)
-  );
-  return logbookMatch ?? sheets[0];
+
+  // 1. Prioritize operational date-named sheets (e.g., 01.12.2026), never USER AKUN / WA OUTBOX / LOG_BOOK
+  const dateTabs = getOperationalDateTabs(sheets);
+  if (dateTabs.length > 0) {
+    const refDay = referenceDate.getDate();
+    const refMonth = referenceDate.getMonth() + 1;
+    const refYear = referenceDate.getFullYear();
+    const todayMatch = dateTabs.find(
+      ({ period }) =>
+        period.day === refDay &&
+        period.month === refMonth &&
+        period.year === refYear
+    );
+    if (todayMatch) return todayMatch.tab;
+    return dateTabs[0].tab;
+  }
+
+  // 2. Any other operational sheet that is not USER AKUN, WA OUTBOX, or LOG_BOOK
+  const operational = sheets.filter((s) => !isExcludedMetaSheet(s.title));
+  if (operational.length > 0) {
+    const nonLogbook = operational.find(
+      (s) =>
+        !/^LOGBOOK/i.test(s.title.trim()) && !isExcludedLogBookTab(s.title)
+    );
+    if (nonLogbook) return nonLogbook;
+    const fallbackMatch = operational.find((s) =>
+      /LOGBOOK_DATA|DO|DELIVERY|DATA/i.test(s.title)
+    );
+    return fallbackMatch ?? operational[0];
+  }
+
+  return sheets[0];
 }
 
 async function googleFetchJson<T>(

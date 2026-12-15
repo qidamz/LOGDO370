@@ -143,6 +143,18 @@ export interface DashboardStats {
   dailyVolume: DailyVolumePoint[];
 }
 
+export interface ActiveSheetPeriod {
+  tabTitle: string;
+  day: number | null;
+  month: number;
+  year: number;
+  monthName: string;
+  monthShort: string;
+  daysInMonth: number;
+  isoDate: string;
+  label: string;
+}
+
 export type Scene3DId = 1 | 2 | 3 | 4 | 5;
 export type LightingMode = 'auto' | 'day' | 'night';
 

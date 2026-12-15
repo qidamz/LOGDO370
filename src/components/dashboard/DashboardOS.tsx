@@ -13,9 +13,11 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  ActiveSheetPeriod,
   DOStage,
   DashboardStats,
   DeliveryOrder,
+  SheetTabInfo,
   WhatsAppNotification,
   WhatsAppRules,
 } from '../../types/delivery';
@@ -44,6 +46,9 @@ export type DashboardTab =
 interface DashboardOSProps {
   orders: DeliveryOrder[];
   stats: DashboardStats;
+  activePeriod: ActiveSheetPeriod;
+  operationalTabs?: SheetTabInfo[];
+  onSelectTab?: (tabTitle: string) => void;
   accounts: Array<{ name: string; role: string }>;
   activeOperator: string;
   onSwitchOperator: (name: string) => void;
@@ -95,6 +100,9 @@ interface DashboardOSProps {
 export function DashboardOS({
   orders,
   stats,
+  activePeriod,
+  operationalTabs = [],
+  onSelectTab,
   accounts,
   activeOperator,
   onSwitchOperator,
@@ -218,8 +226,25 @@ export function DashboardOS({
           </div>
         </div>
 
-        {/* Right Controls: Drive Sheet Picker + Real-time Google Sheet Sync + Operator Profile */}
+        {/* Right Controls: Operational Date Sheet Switcher + Drive Sheet Picker + Live Sync */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {operationalTabs.length > 1 && onSelectTab && (
+            <select
+              aria-label="Pilih Tab Tanggal Sheet Aktif"
+              value={activeTabTitle ?? ''}
+              onChange={(e) => {
+                if (e.target.value) onSelectTab(e.target.value);
+              }}
+              className="px-2.5 py-1.5 text-xs font-mono rounded-xl bg-[#09121A] border border-white/15 text-sky-200 focus:outline-none focus:border-sky-400 cursor-pointer max-w-[155px]"
+            >
+              {operationalTabs.map((t) => (
+                <option key={t.sheetId} value={t.title}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          )}
+
           {onOpenDrivePicker && (
             <button
               type="button"
@@ -233,7 +258,7 @@ export function DashboardOS({
             >
               <FolderOpen className="w-3.5 h-3.5 text-sky-300 shrink-0" />
               <span className="truncate">
-                {activeTabTitle ? activeTabTitle : 'Pilih Sheet'}
+                {activeTabTitle ? `${activeTabTitle} (${activePeriod.monthShort} ${activePeriod.year})` : 'Pilih Sheet'}
               </span>
             </button>
           )}
@@ -446,6 +471,7 @@ export function DashboardOS({
                       stats={stats}
                       selectedDay={selectedDay}
                       onSelectDay={onSelectDay}
+                      activePeriod={activePeriod}
                     />
                   </div>
                 </div>
@@ -457,6 +483,7 @@ export function DashboardOS({
                   stats={stats}
                   selectedDay={selectedDay}
                   onSelectDay={onSelectDay}
+                  activePeriod={activePeriod}
                 />
                 <ActiveTaskCard
                   order={activeOrder}
@@ -532,6 +559,7 @@ export function DashboardOS({
           {activeTab === 'logbook' && (
             <LogbookTableView
               orders={filteredOrders}
+              activePeriod={activePeriod}
               selectedDay={selectedDay}
               onSelectDay={onSelectDay}
               stageFilter={stageFilter}
@@ -550,6 +578,7 @@ export function DashboardOS({
           {activeTab === 'recap' && (
             <CityRecapView
               orders={filteredOrders}
+              activePeriod={activePeriod}
               selectedDay={selectedDay}
               onSelectDay={onSelectDay}
               onInspectOrder={(order) => {

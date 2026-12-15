@@ -1,4 +1,5 @@
 import type {
+  ActiveSheetPeriod,
   CityCategory,
   CityContributionPoint,
   DOHealth,
@@ -8,11 +9,254 @@ import type {
   DeliveryOrder,
   FleetType,
   OperatorAccount,
+  WhatsAppNotification,
 } from '../types/delivery';
 
 export const SHEET_ID = '13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM';
 export const LOGBOOK_GID = '2031344989';
 export const USER_AKUN_GID = '1904110207';
+
+export const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+export const INDONESIAN_MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+] as const;
+
+export function isUserAccountTab(title: string): boolean {
+  return /^USER[\s_-]*AKUN$/i.test(title.trim());
+}
+
+export function isWaOutboxTab(title: string): boolean {
+  return /^WA[\s_-]*OUTBOX$/i.test(title.trim());
+}
+
+export function isExcludedLogBookTab(title: string): boolean {
+  return /^LOG[\s_-]*BOOK$/i.test(title.trim());
+}
+
+export function isExcludedMetaSheet(title: string): boolean {
+  const clean = title.trim();
+  return (
+    isUserAccountTab(clean) ||
+    isWaOutboxTab(clean) ||
+    isExcludedLogBookTab(clean)
+  );
+}
+
+function makePeriod(
+  tabTitle: string,
+  day: number | null,
+  month: number,
+  year: number
+): ActiveSheetPeriod {
+  const safeMonth = Math.min(12, Math.max(1, month));
+  const safeYear = year < 100 ? 2000 + year : year;
+  const daysInMonth = new Date(safeYear, safeMonth, 0).getDate();
+  const safeDay =
+    day !== null ? Math.min(daysInMonth, Math.max(1, day)) : null;
+  const monthName = INDONESIAN_MONTHS[safeMonth - 1];
+  const monthShort = INDONESIAN_MONTHS_SHORT[safeMonth - 1];
+  const isoDay = String(safeDay ?? 1).padStart(2, '0');
+  const isoMonth = String(safeMonth).padStart(2, '0');
+  const isoDate = `${safeYear}-${isoMonth}-${isoDay}`;
+  const label = safeDay
+    ? `${isoDay} ${monthName} ${safeYear}`
+    : `${monthName} ${safeYear}`;
+
+  return {
+    tabTitle,
+    day: safeDay,
+    month: safeMonth,
+    year: safeYear,
+    monthName,
+    monthShort,
+    daysInMonth,
+    isoDate,
+    label,
+  };
+}
+
+export function parseSheetTabDate(tabTitle: string): ActiveSheetPeriod | null {
+  const trimmed = tabTitle.trim();
+  if (!trimmed || isExcludedMetaSheet(trimmed)) return null;
+
+  // DD.MM.YYYY / DD-MM-YYYY / DD/MM/YYYY / DD_MM_YY
+  const dmyMatch = trimmed.match(
+    /^(\d{1,2})[./_-](\d{1,2})[./_-](\d{2,4})(?:\b|$)/
+  );
+  if (dmyMatch) {
+    const day = Number.parseInt(dmyMatch[1], 10);
+    const month = Number.parseInt(dmyMatch[2], 10);
+    const year = Number.parseInt(dmyMatch[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return makePeriod(trimmed, day, month, year);
+    }
+  }
+
+  // YYYY-MM-DD / YYYY.MM.DD
+  const ymdMatch = trimmed.match(/^(\d{4})[./_-](\d{1,2})[./_-](\d{1,2})(?:\b|$)/);
+  if (ymdMatch) {
+    const year = Number.parseInt(ymdMatch[1], 10);
+    const month = Number.parseInt(ymdMatch[2], 10);
+    const day = Number.parseInt(ymdMatch[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return makePeriod(trimmed, day, month, year);
+    }
+  }
+
+  // Month name + year (e.g., "DESEMBER 2026" or "01 JAN 2027")
+  const upper = trimmed.toUpperCase();
+  for (let i = 0; i < INDONESIAN_MONTHS.length; i++) {
+    const full = INDONESIAN_MONTHS[i].toUpperCase();
+    const short = INDONESIAN_MONTHS_SHORT[i].toUpperCase();
+    const monthRegex = new RegExp(`\\b(${full}|${short})\\b`);
+    if (monthRegex.test(upper)) {
+      const yearMatch = upper.match(/\b(20\d{2})\b/);
+      const dayMatch = upper.match(/^\s*(\d{1,2})\b/);
+      const year = yearMatch
+        ? Number.parseInt(yearMatch[1], 10)
+        : new Date().getFullYear();
+      const day = dayMatch ? Number.parseInt(dayMatch[1], 10) : null;
+      return makePeriod(
+        trimmed,
+        day && day >= 1 && day <= 31 ? day : null,
+        i + 1,
+        year
+      );
+    }
+  }
+
+  // MM.YYYY
+  const myMatch = trimmed.match(/^(\d{1,2})[./_-](20\d{2})$/);
+  if (myMatch) {
+    const month = Number.parseInt(myMatch[1], 10);
+    const year = Number.parseInt(myMatch[2], 10);
+    if (month >= 1 && month <= 12) {
+      return makePeriod(trimmed, null, month, year);
+    }
+  }
+
+  return null;
+}
+
+export function normalizeDeliveryDateCell(
+  raw: string,
+  fallbackIsoDate: string
+): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return fallbackIsoDate;
+
+  const isoMatch = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const y = Number.parseInt(isoMatch[1], 10);
+    const m = Math.min(12, Math.max(1, Number.parseInt(isoMatch[2], 10)));
+    const d = Math.min(31, Math.max(1, Number.parseInt(isoMatch[3], 10)));
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  const dmyMatch = cleaned.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
+  if (dmyMatch) {
+    const d = Math.min(31, Math.max(1, Number.parseInt(dmyMatch[1], 10)));
+    const m = Math.min(12, Math.max(1, Number.parseInt(dmyMatch[2], 10)));
+    const rawY = Number.parseInt(dmyMatch[3], 10);
+    const y = rawY < 100 ? 2000 + rawY : rawY;
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  return fallbackIsoDate;
+}
+
+export function resolveActiveSheetPeriod(
+  tabTitle: string,
+  orders: DeliveryOrder[],
+  referenceDate: Date = new Date()
+): ActiveSheetPeriod {
+  const fromTab = parseSheetTabDate(tabTitle);
+  if (fromTab) return fromTab;
+
+  const sampleDate = orders.find((o) => /^\d{4}-\d{2}-\d{2}$/.test(o.deliveryDate))
+    ?.deliveryDate;
+  if (sampleDate) {
+    const [y, m] = sampleDate.split('-').map((n) => Number.parseInt(n, 10));
+    if (y > 2000 && m >= 1 && m <= 12) {
+      return makePeriod(tabTitle || 'Sheet Aktif', null, m, y);
+    }
+  }
+
+  return makePeriod(
+    tabTitle || 'Sheet Aktif',
+    null,
+    referenceDate.getMonth() + 1,
+    referenceDate.getFullYear()
+  );
+}
+
+export function parseWaOutboxRows(rows: string[][]): WhatsAppNotification[] {
+  if (rows.length < 2) return [];
+  const header = rows[0].map((c) => c.trim().toUpperCase());
+  const findCol = (patterns: string[], fallback: number): number => {
+    const idx = header.findIndex((cell) => patterns.some((p) => cell.includes(p)));
+    return idx >= 0 ? idx : fallback;
+  };
+  const dateCol = findCol(['TANGGAL', 'WAKTU', 'TIME', 'DATE'], 0);
+  const doCol = findCol(['NOMOR DO', 'NO DO', 'DO'], 1);
+  const custCol = findCol(['CUSTOMER', 'NAMA'], 2);
+  const phoneCol = findCol(['WA', 'HP', 'PHONE', 'NOMOR', 'TUJUAN'], 3);
+  const msgCol = findCol(['PESAN', 'MESSAGE', 'ISI'], 4);
+  const statusCol = findCol(['STATUS'], 5);
+
+  const items: WhatsAppNotification[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || r.length < 2) continue;
+    const noDo = (r[doCol] ?? '').trim();
+    const customerName = (r[custCol] ?? '').trim();
+    const message = (r[msgCol] ?? '').trim();
+    if (!noDo && !customerName && !message) continue;
+    const phone = (r[phoneCol] ?? '').trim() || 'WA Outbox Sheet';
+    const createdAt = (r[dateCol] ?? '').trim() || '-';
+    const rawStat = (r[statusCol] ?? '').trim().toUpperCase();
+    const { stage } = normalizeDoStatus(rawStat || message, '');
+    items.push({
+      id: `outbox-${i}-${noDo.replace(/[^a-zA-Z0-9]/g, '')}`,
+      doId: noDo || `outbox-${i}`,
+      noDo: noDo || '-',
+      customerName: customerName || 'Customer',
+      phone,
+      stage,
+      message: message || `Status log WA Outbox: ${rawStat || 'Tercatat'}`,
+      channel: 'auto-rule',
+      status: rawStat.includes('QUEUE') || rawStat.includes('ANTRE') ? 'antrean' : 'terkirim',
+      createdAt,
+      waUrl: buildWaMeUrl(phone, message || `Update DO ${noDo}`),
+    });
+  }
+  return items.reverse().slice(0, 50);
+}
 
 export function buildGoogleSheetCsvUrl(
   gid: string,
@@ -559,7 +803,10 @@ export function buildAppendRowValues(
   return row;
 }
 
-export function parseLogbookRowsWithMeta(rows: string[][]): {
+export function parseLogbookRowsWithMeta(
+  rows: string[][],
+  defaultDeliveryDate = '2026-12-01'
+): {
   orders: DeliveryOrder[];
   layout: SheetColumnLayout;
 } {
@@ -581,7 +828,10 @@ export function parseLogbookRowsWithMeta(rows: string[][]): {
     const address = (r[layout.addressCol] ?? '').trim();
     const koliRaw = (r[layout.koliCol] ?? '').trim();
     const smtName = (r[layout.smtCol] ?? '').trim() || 'Tim Store Cilegon';
-    const deliveryDate = (r[layout.dateCol] ?? '').trim() || '2026-12-01';
+    const deliveryDate = normalizeDeliveryDateCell(
+      r[layout.dateCol] ?? '',
+      defaultDeliveryDate
+    );
     const noRt = (r[layout.noRtCol] ?? '').trim();
     const rawStatus = (r[layout.statusCol] ?? '').trim() || 'Persiapan Barang';
 
@@ -591,7 +841,7 @@ export function parseLogbookRowsWithMeta(rows: string[][]): {
     const koliParsed = Number.parseInt(koliRaw, 10);
     const koli = Number.isFinite(koliParsed) && koliParsed > 0 ? koliParsed : 1;
 
-    const dayMatch = deliveryDate.match(/(\d{2})$/);
+    const dayMatch = deliveryDate.match(/-(\d{2})$/);
     const dayNumber = dayMatch
       ? Math.min(31, Math.max(1, Number.parseInt(dayMatch[1], 10)))
       : 1;
@@ -676,12 +926,18 @@ export function parseLogbookRowsWithMeta(rows: string[][]): {
   return { orders, layout };
 }
 
-export function parseLogbookRows(rows: string[][]): DeliveryOrder[] {
-  return parseLogbookRowsWithMeta(rows).orders;
+export function parseLogbookRows(
+  rows: string[][],
+  defaultDeliveryDate = '2026-12-01'
+): DeliveryOrder[] {
+  return parseLogbookRowsWithMeta(rows, defaultDeliveryDate).orders;
 }
 
-export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
-  return parseLogbookRows(parseCsvRows(csvText));
+export function parseLogbookCsv(
+  csvText: string,
+  defaultDeliveryDate = '2026-12-01'
+): DeliveryOrder[] {
+  return parseLogbookRows(parseCsvRows(csvText), defaultDeliveryDate);
 }
 
 export function getNextStage(current: DOStage): DOStage {
@@ -730,15 +986,20 @@ export function buildWaMeUrl(phone: string, message: string): string {
 
 export function computeDashboardStats(
   orders: DeliveryOrder[],
-  selectedDay: number | null = null
+  selectedDay: number | null = null,
+  daysInMonth = 31
 ): DashboardStats {
-  const dailyVolume: DailyVolumePoint[] = Array.from({ length: 31 }, (_, i) => ({
-    day: i + 1,
-    label: String(i + 1).padStart(2, '0'),
-    totalDo: 0,
-    totalKoli: 0,
-    deliveredDo: 0,
-  }));
+  const safeDays = Math.min(31, Math.max(28, daysInMonth));
+  const dailyVolume: DailyVolumePoint[] = Array.from(
+    { length: safeDays },
+    (_, i) => ({
+      day: i + 1,
+      label: String(i + 1).padStart(2, '0'),
+      totalDo: 0,
+      totalKoli: 0,
+      deliveredDo: 0,
+    })
+  );
 
   for (const o of orders) {
     const slot = dailyVolume[o.dayNumber - 1];

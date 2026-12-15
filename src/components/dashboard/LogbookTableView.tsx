@@ -9,7 +9,11 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import type { DOStage, DeliveryOrder } from '../../types/delivery';
+import type {
+  ActiveSheetPeriod,
+  DOStage,
+  DeliveryOrder,
+} from '../../types/delivery';
 import { exportRecapToPdf, exportRecapToXls } from '../../utils/exportReport';
 import {
   STAGE_LABELS,
@@ -21,6 +25,7 @@ import {
 
 interface LogbookTableViewProps {
   orders: DeliveryOrder[];
+  activePeriod: ActiveSheetPeriod;
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
   stageFilter: DOStage | 'all';
@@ -52,6 +57,7 @@ const STAGE_TEXT_COLORS: Record<DOStage, string> = {
 
 export function LogbookTableView({
   orders,
+  activePeriod,
   selectedDay,
   onSelectDay,
   stageFilter,
@@ -72,7 +78,7 @@ export function LogbookTableView({
     address: '',
     koli: 1,
     smtName: 'Tim Store Cilegon',
-    deliveryDate: '2026-12-12',
+    deliveryDate: activePeriod.isoDate,
     noRt: '',
     phone: '',
     stage: 'persiapan' as DOStage,
@@ -98,7 +104,7 @@ export function LogbookTableView({
       address: '',
       koli: 1,
       smtName: 'Tim Store Cilegon',
-      deliveryDate: '2026-12-12',
+      deliveryDate: activePeriod.isoDate,
       noRt: '',
       phone: '',
       stage: 'persiapan',
@@ -128,19 +134,21 @@ export function LogbookTableView({
 
         <div className="flex items-center gap-2">
           <label className="text-xs text-slate-400 flex items-center gap-2">
-            <span>Sheet Tanggal:</span>
+            <span>Tanggal ({activePeriod.monthShort} {activePeriod.year}):</span>
             <select
-              aria-label="Filter Sheet Tanggal Desember"
+              aria-label={`Filter Tanggal ${activePeriod.monthName} ${activePeriod.year}`}
               value={selectedDay ?? ''}
               onChange={(e) =>
                 onSelectDay(e.target.value ? Number(e.target.value) : null)
               }
               className="px-2.5 py-1.5 text-xs font-mono rounded-lg bg-[#101B25] border border-white/15 text-slate-100 focus:outline-none focus:border-sky-400"
             >
-              <option value="">Semua (01–31 Des)</option>
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+              <option value="">
+                Semua (01–{String(activePeriod.daysInMonth).padStart(2, '0')} {activePeriod.monthShort})
+              </option>
+              {Array.from({ length: activePeriod.daysInMonth }, (_, i) => i + 1).map((d) => (
                 <option key={d} value={d}>
-                  {String(d).padStart(2, '0')}.12.26
+                  {String(d).padStart(2, '0')}.{String(activePeriod.month).padStart(2, '0')}.{activePeriod.year}
                 </option>
               ))}
             </select>
@@ -152,7 +160,9 @@ export function LogbookTableView({
               const fname = exportRecapToXls(
                 orders,
                 computeCityContributions(orders),
-                selectedDay ? `Tgl-${String(selectedDay).padStart(2, '0')}-Des` : 'Semua'
+                selectedDay
+                  ? `Tgl-${String(selectedDay).padStart(2, '0')}-${activePeriod.monthShort}-${activePeriod.year}`
+                  : `${activePeriod.monthShort}-${activePeriod.year}`
               );
               onNotifyExport?.(`File Excel ${fname} berhasil diunduh.`);
             }}
@@ -168,7 +178,9 @@ export function LogbookTableView({
               const fname = exportRecapToPdf(
                 orders,
                 computeCityContributions(orders),
-                selectedDay ? `Tgl-${String(selectedDay).padStart(2, '0')}-Des` : 'Semua'
+                selectedDay
+                  ? `Tgl-${String(selectedDay).padStart(2, '0')}-${activePeriod.monthShort}-${activePeriod.year}`
+                  : `${activePeriod.monthShort}-${activePeriod.year}`
               );
               onNotifyExport?.(`File PDF ${fname} berhasil diunduh.`);
             }}

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { DriveSpreadsheetItem, SpreadsheetMeta } from '../../types/delivery';
 import { extractSpreadsheetIdFromInput } from '../../services/googleSheetsApi';
-import { SHEET_ID } from '../../utils/sheetParser';
+import { SHEET_ID, isExcludedMetaSheet } from '../../utils/sheetParser';
 
 interface DriveSpreadsheetModalProps {
   open: boolean;
@@ -114,28 +114,39 @@ export function DriveSpreadsheetModal({
 
               <div>
                 <p className="text-[11px] text-slate-400 mb-2">
-                  Pilih Tab Sheet ({activeMeta.sheets.length} tab terdeteksi):
+                  Tab Operasional DO (otomatis mengecualikan USER AKUN, WA OUTBOX &amp; LOG_BOOK):
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {activeMeta.sheets.map((tab) => {
-                    const isActive = tab.title === activeTabTitle;
-                    return (
-                      <button
-                        key={tab.sheetId}
-                        type="button"
-                        onClick={() => void onSelectTab(tab.title)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-sky-500/25 border-sky-400/50 text-sky-100'
-                            : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {isActive && <Check className="w-3 h-3 text-sky-300" />}
-                        <span>{tab.title}</span>
-                      </button>
-                    );
-                  })}
+                  {activeMeta.sheets
+                    .filter((tab) => !isExcludedMetaSheet(tab.title))
+                    .map((tab) => {
+                      const isActive = tab.title === activeTabTitle;
+                      return (
+                        <button
+                          key={tab.sheetId}
+                          type="button"
+                          onClick={() => void onSelectTab(tab.title)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-sky-500/25 border-sky-400/50 text-sky-100'
+                              : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {isActive && <Check className="w-3 h-3 text-sky-300" />}
+                          <span>{tab.title}</span>
+                        </button>
+                      );
+                    })}
                 </div>
+                {activeMeta.sheets.some((t) => isExcludedMetaSheet(t.title)) && (
+                  <p className="mt-2.5 text-[10px] text-slate-500 font-mono">
+                    Tab sistem dikecualikan:{' '}
+                    {activeMeta.sheets
+                      .filter((t) => isExcludedMetaSheet(t.title))
+                      .map((t) => t.title)
+                      .join(' · ')}
+                  </p>
+                )}
               </div>
             </section>
           )}

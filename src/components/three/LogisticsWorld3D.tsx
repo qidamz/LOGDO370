@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Film,
   FolderOpen,
   Home,
   LogOut,
@@ -54,6 +55,7 @@ interface LogisticsWorld3DProps {
   syncSource?: 'google-sheets-live' | 'sheet-snapshot';
   activeSheetTitle?: string;
   activeTabTitle?: string;
+  activePeriodLabel?: string;
   userEmail?: string | null;
   loadingSheet?: boolean;
   sheetError?: string | null;
@@ -146,6 +148,29 @@ const _nightHemiSky = new THREE.Color(0x1e3a8a);
 const _dayHemiGround = new THREE.Color(0xcbd5e1);
 const _nightHemiGround = new THREE.Color(0x050b16);
 
+const _daySkyDomeTint = new THREE.Color(0xffffff);
+const _nightSkyDomeTint = new THREE.Color(0x162447);
+
+function createSkyDomeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#60A5FA');
+    grad.addColorStop(0.45, '#BAE6FD');
+    grad.addColorStop(0.75, '#E0F2FE');
+    grad.addColorStop(1, '#F1F5F9');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function detectSoftwareGl(): boolean {
   try {
     const canvas = document.createElement('canvas');
@@ -172,6 +197,7 @@ export function LogisticsWorld3D({
   syncSource = 'google-sheets-live',
   activeSheetTitle,
   activeTabTitle,
+  activePeriodLabel,
   userEmail,
   loadingSheet = false,
   sheetError = null,
@@ -186,6 +212,10 @@ export function LogisticsWorld3D({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [webglFallback, setWebglFallback] = useState(false);
   const [hoveredHotspot, setHoveredHotspot] = useState<string | null>(null);
+  const [autoOrbit, setAutoOrbit] = useState(false);
+
+  const autoOrbitRef = useRef(false);
+  autoOrbitRef.current = autoOrbit;
 
   const initialLightingMode = useMemo<LightingMode>(() => {
     const q = new URLSearchParams(window.location.search).get('lighting');
@@ -277,6 +307,19 @@ export function LogisticsWorld3D({
     scene.environmentIntensity = THREE.MathUtils.lerp(1.0, 0.16, currentNight);
     pmremGenerator.dispose();
 
+    const skyDomeMat = new THREE.MeshBasicMaterial({
+      map: createSkyDomeTexture(),
+      color: _daySkyDomeTint.clone().lerp(_nightSkyDomeTint, currentNight),
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(185, 28, 16),
+      skyDomeMat
+    );
+    scene.add(skyDome);
+
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 280);
     const initialPreset = SCENE_PRESETS.find((p) => p.id === sceneRef.current) ?? SCENE_PRESETS[0];
     camera.position.set(...initialPreset.pos);
@@ -285,6 +328,8 @@ export function LogisticsWorld3D({
     controls.target.set(...initialPreset.target);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
+    controls.autoRotate = false;
+    controls.autoRotateSpeed = 0.65;
     controls.maxPolarAngle = Math.PI * 0.46;
     controls.minPolarAngle = Math.PI * 0.14;
     controls.minDistance = 12;
@@ -797,10 +842,12 @@ export function LogisticsWorld3D({
       [11.5, 11.2, 0.92],
       [6.0, -1.5, 1.0],
     ];
+    const palms: THREE.Group[] = [];
     for (const [px, pz, ps] of palmCoords) {
       const palm = buildPalmTree(mats, ps);
       palm.position.set(px, 0, pz);
       scene.add(palm);
+      palms.push(palm);
     }
 
     const treeCoords: Array<[number, number, number]> = [
@@ -854,6 +901,9 @@ export function LogisticsWorld3D({
 
     controls.addEventListener('start', () => {
       cameraAnimating = false;
+      if (autoOrbitRef.current) {
+        setAutoOrbit(false);
+      }
     });
 
     const raycaster = new THREE.Raycaster();
@@ -955,6 +1005,7 @@ export function LogisticsWorld3D({
 
       bgColor.copy(_dayBg).lerp(_nightBg, currentNight);
       fog.color.copy(bgColor);
+      skyDomeMat.color.copy(_daySkyDomeTint).lerp(_nightSkyDomeTint, currentNight);
       scene.environmentIntensity = THREE.MathUtils.lerp(1.0, 0.16, currentNight);
 
       mats.groundMat.color.copy(_dayGround).lerp(_nightGround, currentNight);
@@ -985,9 +1036,10 @@ export function LogisticsWorld3D({
       mats.lampPoolGlow.opacity = currentNight * 0.48;
       mats.windowGlow.emissiveIntensity = THREE.MathUtils.lerp(0.08, 2.2, currentNight);
       mats.beaconGlow.emissiveIntensity = THREE.MathUtils.lerp(0.35, 2.6, currentNight) * beaconPulse;
+      mats.water.clearcoatRoughness = 0.04 + Math.sin(elapsed * 2.2) * 0.03;
       renderer.toneMappingExposure = THREE.MathUtils.lerp(1.12, 1.28, currentNight);
 
-      // Animate Foto-1 INFORMA trucks and passing urban cars along the Jalan Raya
+      // Animate Foto-1 INFORMA trucks & cars with Seedance wheel spin + suspension sway
       for (const mv of movingVehicles) {
         const t = (elapsed * mv.speed + mv.offset) % 1;
         const lookT = (t + 0.012) % 1;
@@ -995,16 +1047,51 @@ export function LogisticsWorld3D({
         mainRouteCurve.getPointAt(lookT, _vec3B);
         mv.mesh.position.copy(_vec3A);
         mv.mesh.lookAt(_vec3B);
+
+        const wheels = mv.mesh.userData.wheels as THREE.Object3D[] | undefined;
+        if (wheels) {
+          const spin = elapsed * mv.speed * 185;
+          for (const w of wheels) {
+            w.rotation.x = spin;
+          }
+        }
+        const bodyRoot = mv.mesh.userData.bodyRoot as THREE.Group | undefined;
+        if (bodyRoot) {
+          bodyRoot.position.y = Math.sin(elapsed * 8.5 + mv.offset * 24) * 0.018;
+          bodyRoot.rotation.z = Math.cos(elapsed * 4.2 + mv.offset * 12) * 0.012;
+        }
       }
 
+      // Seedance forklift shuttling + pallet lift choreography
       forkliftA.position.z = Math.sin(elapsed * 0.7) * 3.4;
       forkliftA.rotation.y = Math.cos(elapsed * 0.7) >= 0 ? 0 : Math.PI;
+      const carriageA = forkliftA.userData.forkCarriage as THREE.Group | undefined;
+      if (carriageA) {
+        carriageA.position.y = 0.28 + (0.5 + 0.5 * Math.sin(elapsed * 1.15)) * 0.85;
+      }
+
       forkliftB.position.z = -Math.sin(elapsed * 0.55) * 3.2;
+      forkliftB.rotation.y = Math.cos(elapsed * 0.55) >= 0 ? Math.PI : 0;
+      const carriageB = forkliftB.userData.forkCarriage as THREE.Group | undefined;
+      if (carriageB) {
+        carriageB.position.y = 0.28 + (0.5 + 0.5 * Math.cos(elapsed * 0.95)) * 0.78;
+      }
+
+      // Coastal Cilegon breeze swaying tropical palm fronds
+      for (let i = 0; i < palms.length; i++) {
+        const crownGroup = palms[i].userData.crownGroup as THREE.Group | undefined;
+        if (crownGroup) {
+          crownGroup.rotation.z = Math.sin(elapsed * 1.2 + i * 0.9) * 0.045;
+          crownGroup.rotation.x = Math.cos(elapsed * 0.9 + i * 0.6) * 0.03;
+        }
+      }
 
       // Smooth cutaway roof lift for Scene 2
       currentRoofLift = THREE.MathUtils.damp(currentRoofLift, desiredRoofLift, 6, dt);
       roofGroup.position.y = currentRoofLift * 7.2;
       roofGroup.visible = currentRoofLift < 0.92;
+
+      controls.autoRotate = !isSoftwareGl && autoOrbitRef.current && !cameraAnimating;
 
       // Smooth camera transition
       if (cameraAnimating) {
@@ -1219,11 +1306,13 @@ export function LogisticsWorld3D({
           }`}
         >
           Informa Cilegon Center Mall ·{' '}
-          {activeSheetTitle
-            ? activeSheetTitle
-            : syncSource === 'google-sheets-live'
-              ? 'Live Google Sheet'
-              : 'Google Sheets Monitor'}
+          {activePeriodLabel
+            ? activePeriodLabel
+            : activeSheetTitle
+              ? activeSheetTitle
+              : syncSource === 'google-sheets-live'
+                ? 'Live Google Sheet'
+                : 'Google Sheets Monitor'}
         </p>
         <h1 className="mt-2 text-2xl lg:text-3xl font-display font-bold leading-tight text-balance">
           Monitoring Delivery Order Store dari Gudang hingga Customer
@@ -1473,6 +1562,23 @@ export function LogisticsWorld3D({
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={() => setAutoOrbit((v) => !v)}
+                aria-pressed={autoOrbit}
+                title="Mode Sinema (Putar kamera 3D otomatis)"
+                className={`inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  autoOrbit
+                    ? 'bg-sky-600 text-white'
+                    : effectiveNight
+                      ? 'text-slate-300 hover:bg-white/10'
+                      : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                <span>Sinema</span>
+              </button>
             </div>
           </div>
         )}

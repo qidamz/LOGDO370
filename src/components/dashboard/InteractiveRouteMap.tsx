@@ -1,7 +1,17 @@
-import { useMemo, useRef, useState } from 'react';
+/// <reference types="google.maps" />
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  APILoadingStatus,
+  AdvancedMarker,
+  Map as GoogleMap,
+  useApiLoadingStatus,
+  useMap,
+  useMapsLibrary,
+} from '@vis.gl/react-google-maps';
 import {
   ArrowRight,
   CheckCircle2,
+  Layers,
   MapPin,
   MessageCircle,
   Minus,
@@ -37,64 +47,243 @@ interface InteractiveRouteMapProps {
 
 const STAGE_PIN_COLORS: Record<
   DOStage,
-  { dot: string; ring: string; label: string; text: string }
+  { dot: string; ring: string; label: string; text: string; hex: string }
 > = {
   persiapan: {
     dot: 'bg-amber-400',
-    ring: 'border-amber-400/50',
+    ring: 'border-amber-400/60',
     label: 'Persiapan',
     text: 'text-amber-300',
+    hex: '#FBBF24',
   },
   siap_kirim: {
     dot: 'bg-sky-400',
-    ring: 'border-sky-400/50',
+    ring: 'border-sky-400/60',
     label: 'Siap Kirim',
     text: 'text-sky-300',
+    hex: '#38BDF8',
   },
   dalam_pengiriman: {
     dot: 'bg-cyan-300',
-    ring: 'border-cyan-300/60',
+    ring: 'border-cyan-300/70',
     label: 'Dikirim',
     text: 'text-cyan-200',
+    hex: '#22D3EE',
   },
   diterima: {
     dot: 'bg-emerald-400',
-    ring: 'border-emerald-400/50',
+    ring: 'border-emerald-400/60',
     label: 'Diterima',
     text: 'text-emerald-300',
+    hex: '#34D399',
   },
 };
 
 type MapScope = 'banten' | 'jawa';
+type GoogleMapStyleId = 'roadmap' | 'hybrid' | 'terrain';
 
-const VIEW_BOUNDS: Record<
+const SCOPE_VIEW: Record<
   MapScope,
-  { minLat: number; maxLat: number; minLng: number; maxLng: number }
+  { center: google.maps.LatLngLiteral; zoom: number }
 > = {
   banten: {
-    minLat: -6.42,
-    maxLat: -5.85,
-    minLng: 105.78,
-    maxLng: 106.35,
+    center: { lat: -6.085, lng: 106.105 },
+    zoom: 11,
   },
   jawa: {
-    minLat: -7.55,
-    maxLat: -5.75,
-    minLng: 105.6,
-    maxLng: 113.1,
+    center: { lat: -6.72, lng: 108.45 },
+    zoom: 7,
   },
 };
 
-function projectCoords(
-  lat: number,
-  lng: number,
-  scope: MapScope
-): { x: number; y: number; inBounds: boolean } {
-  const b = VIEW_BOUNDS[scope];
-  const x = ((lng - b.minLng) / (b.maxLng - b.minLng)) * 1000;
-  const y = ((b.maxLat - lat) / (b.maxLat - b.minLat)) * 620;
-  const inBounds = x >= 15 && x <= 985 && y >= 15 && y <= 605;
-  return { x, y, inBounds };
+type ComputeRoutesPromise = ReturnType<
+  typeof google.maps.routes.Route.computeRoutes
+>;
+
+interface RouteMetrics {
+  orderId: string;
+  distanceKm: number;
+  etaMinutes: number;
+}
+
+function SelectedOrderRouteLayer({
+  originLat,
+  originLng,
+  destLat,
+  destLng,
+  orderId,
+  onRouteMetrics,
+}: {
+  originLat: number;
+  originLng: number;
+  destLat: number;
+  destLng: number;
+  orderId: string;
+  onRouteMetrics: (metrics: RouteMetrics | null) => void;
+}) {
+  const map = useMap();
+  const routesLib = useMapsLibrary('routes');
+  const polylinesRef = useRef<google.maps.Polyline[]>([]);
+  const lastFetchedKeyRef = useRef<string | null>(null);
+  const inFlightRef = useRef<{
+    key: string;
+    promise: ComputeRoutesPromise;
+  } | null>(null);
+
+  const onMetricsRef = useRef(onRouteMetrics);
+  onMetricsRef.current = onRouteMetrics;
+
+  useEffect(() => {
+    if (!routesLib || !map) {
+      polylinesRef.current.forEach((p) => p.setMap(null));
+      return;
+    }
+
+    const requestKey = `${originLat},${originLng}->${destLat},${destLng}:DRIVING`;
+    if (lastFetchedKeyRef.current === requestKey) {
+      polylinesRef.current.forEach((p) => {
+        if (p.getMap() !== map) p.setMap(map);
+      });
+      return;
+    }
+
+    let cancelled = false;
+    const reusesInFlight = inFlightRef.current?.key === requestKey;
+    let activePromise: ComputeRoutesPromise;
+
+    if (reusesInFlight && inFlightRef.current) {
+      activePromise = inFlightRef.current.promise;
+    } else {
+      polylinesRef.current.forEach((p) => p.setMap(null));
+      polylinesRef.current = [];
+      lastFetchedKeyRef.current = null;
+
+      const request: google.maps.routes.ComputeRoutesRequest = {
+        origin: { lat: originLat, lng: originLng },
+        destination: { lat: destLat, lng: destLng },
+        travelMode: 'DRIVING',
+        fields: ['path', 'distanceMeters', 'durationMillis', 'viewport'],
+      };
+
+      activePromise = routesLib.Route.computeRoutes(request);
+      inFlightRef.current = { key: requestKey, promise: activePromise };
+    }
+
+    activePromise
+      .then(({ routes }) => {
+        if (cancelled) return;
+        if (inFlightRef.current?.key === requestKey) {
+          inFlightRef.current = null;
+        }
+        lastFetchedKeyRef.current = requestKey;
+        if (!routes || routes.length === 0) {
+          onMetricsRef.current(null);
+          return;
+        }
+        const route = routes[0];
+        const newPolylines = route.createPolylines();
+        newPolylines.forEach((polyline: google.maps.Polyline) => {
+          polyline.setOptions({
+            strokeColor: '#1D4ED8',
+            strokeOpacity: 0.92,
+            strokeWeight: 5,
+          });
+          polyline.setMap(map);
+        });
+        polylinesRef.current = newPolylines;
+
+        if (route.viewport) {
+          map.fitBounds(route.viewport, 68);
+        }
+
+        const meters =
+          typeof route.distanceMeters === 'number' ? route.distanceMeters : 0;
+        const millis =
+          typeof route.durationMillis === 'number' ? route.durationMillis : 0;
+        if (meters > 0 && millis > 0) {
+          onMetricsRef.current({
+            orderId,
+            distanceKm: Number((meters / 1000).toFixed(1)),
+            etaMinutes: Math.max(5, Math.round(millis / 60000)),
+          });
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Latch failed key so identical inputs never auto-retry
+        if (inFlightRef.current?.key === requestKey) {
+          inFlightRef.current = null;
+        }
+        lastFetchedKeyRef.current = requestKey;
+        onMetricsRef.current(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [routesLib, map, originLat, originLng, destLat, destLng, orderId]);
+
+  useEffect(() => {
+    return () => {
+      polylinesRef.current.forEach((p) => p.setMap(null));
+      polylinesRef.current = [];
+    };
+  }, []);
+
+  return null;
+}
+
+function MapViewportControls({ scope }: { scope: MapScope }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+    const target = SCOPE_VIEW[scope];
+    map.panTo(target.center);
+    map.setZoom(target.zoom);
+  }, [map, scope]);
+
+  const zoomBy = (delta: number) => {
+    if (!map) return;
+    const current = map.getZoom() ?? 11;
+    map.setZoom(Math.max(5, Math.min(19, current + delta)));
+  };
+
+  const resetViewport = () => {
+    if (!map) return;
+    const target = SCOPE_VIEW[scope];
+    map.panTo(target.center);
+    map.setZoom(target.zoom);
+  };
+
+  return (
+    <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/15 shadow-lg">
+      <button
+        type="button"
+        aria-label="Perbesar Peta"
+        onClick={() => zoomBy(1)}
+        className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 cursor-pointer"
+      >
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-label="Perkecil Peta"
+        onClick={() => zoomBy(-1)}
+        className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 cursor-pointer"
+      >
+        <Minus className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-label="Reset Posisi Peta"
+        onClick={resetViewport}
+        className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 cursor-pointer"
+      >
+        <RotateCcw className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
 }
 
 export function InteractiveRouteMap({
@@ -109,19 +298,14 @@ export function InteractiveRouteMap({
   compact = false,
 }: InteractiveRouteMapProps) {
   const [scope, setScope] = useState<MapScope>('banten');
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [mapTypeId, setMapTypeId] = useState<GoogleMapStyleId>('roadmap');
   const [phoneDraft, setPhoneDraft] = useState('');
   const [editingPhoneFor, setEditingPhoneFor] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [routeMetrics, setRouteMetrics] = useState<RouteMetrics | null>(null);
 
-  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
-    active: false,
-    startX: 0,
-    startY: 0,
-    origX: 0,
-    origY: 0,
-  });
+  const loadingStatus = useApiLoadingStatus();
+  const hasMapsKey = Boolean(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);
 
   const filteredOrders = useMemo(() => {
     const base =
@@ -132,10 +316,16 @@ export function InteractiveRouteMap({
       if (a.id === selectedOrderId) return -1;
       if (b.id === selectedOrderId) return 1;
       const weight = (s: DOStage) =>
-        s === 'dalam_pengiriman' ? 0 : s === 'siap_kirim' ? 1 : s === 'persiapan' ? 2 : 3;
+        s === 'dalam_pengiriman'
+          ? 0
+          : s === 'siap_kirim'
+            ? 1
+            : s === 'persiapan'
+              ? 2
+              : 3;
       return weight(a.stage) - weight(b.stage);
     });
-    return prioritized.slice(0, 22);
+    return prioritized.slice(0, 32);
   }, [orders, stageFilter, selectedOrderId]);
 
   const selectedOrder = useMemo(
@@ -143,99 +333,71 @@ export function InteractiveRouteMap({
     [orders, selectedOrderId]
   );
 
-  const hubPos = useMemo(
-    () => projectCoords(STORE_HUB.lat, STORE_HUB.lng, scope),
-    [scope]
-  );
-
-  const mappedPins = useMemo(() => {
-    return filteredOrders
-      .map((order) => {
-        const pt = projectCoords(order.lat, order.lng, scope);
-        return { order, ...pt };
-      })
-      .filter((p) => p.inBounds);
-  }, [filteredOrders, scope]);
-
-  const selectedPos = useMemo(() => {
-    if (!selectedOrder) return null;
-    return projectCoords(selectedOrder.lat, selectedOrder.lng, scope);
-  }, [selectedOrder, scope]);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, input, a')) return;
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
-    };
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.active) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    setPan({
-      x: Math.max(-280, Math.min(280, dragRef.current.origX + dx)),
-      y: Math.max(-180, Math.min(180, dragRef.current.origY + dy)),
-    });
-  };
-
-  const handlePointerUp = () => {
-    dragRef.current.active = false;
-  };
-
-  const resetViewport = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  };
+  const activeMetrics =
+    selectedOrder && routeMetrics?.orderId === selectedOrder.id
+      ? routeMetrics
+      : null;
 
   return (
     <div
       className="relative w-full h-full min-h-[380px] rounded-2xl overflow-hidden bg-[#0E1A24] border border-white/10 select-none"
       data-testid="interactive-route-map"
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerLeave={handlePointerUp}
     >
-      {/* Top Map Toolbar: Scope & Stage Layer Filter (Halora style) */}
+      {/* Top Map Toolbar: Scope, Map Style (Roadmap/Satellite/Terrain) & Stage Layer Filter */}
       <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="pointer-events-auto inline-flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/10">
-          <button
-            type="button"
-            onClick={() => {
-              setScope('banten');
-              resetViewport();
-            }}
-            className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-              scope === 'banten'
-                ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Banten &amp; Cilegon
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setScope('jawa');
-              resetViewport();
-            }}
-            className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-              scope === 'jawa'
-                ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Jawa &amp; Ekspedisi
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/15 shadow-lg">
+            <button
+              type="button"
+              onClick={() => setScope('banten')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                scope === 'banten'
+                  ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Banten &amp; Cilegon
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('jawa')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                scope === 'jawa'
+                  ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Jawa &amp; Ekspedisi
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/15 shadow-lg">
+            <Layers className="w-3.5 h-3.5 text-sky-300 ml-1.5 mr-0.5" />
+            {(
+              [
+                { id: 'roadmap', label: 'Peta' },
+                { id: 'hybrid', label: 'Satelit' },
+                { id: 'terrain', label: 'Medan' },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setMapTypeId(mode.id)}
+                className={`px-2 py-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  mapTypeId === mode.id
+                    ? 'bg-white text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Stage Layer Filter matching Halora right map pills */}
-        <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/10 overflow-x-auto max-w-full">
+        {/* Stage Layer Filter */}
+        <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/15 shadow-lg overflow-x-auto max-w-full">
           {(['all', ...STAGE_ORDER] as const).map((st) => {
             const active = stageFilter === st;
             return (
@@ -246,7 +408,7 @@ export function InteractiveRouteMap({
                 className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {st === 'all' ? 'Semua' : STAGE_SHORT_LABELS[st]}
@@ -256,252 +418,119 @@ export function InteractiveRouteMap({
         </div>
       </div>
 
-      {/* Pan + Zoom Map Canvas */}
-      <div
-        className="w-full h-full cursor-grab active:cursor-grabbing transition-transform duration-150 ease-out"
-        style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          transformOrigin: 'center center',
-        }}
-      >
-        <svg
-          viewBox="0 0 1000 620"
-          className="w-full h-full object-cover"
-          preserveAspectRatio="xMidYMid slice"
-          aria-label="Peta Rute Pengiriman Banten dan Jawa"
-        >
-          <defs>
-            <radialGradient id="seaGlow" cx="25%" cy="35%" r="70%">
-              <stop offset="0%" stopColor="#16324A" />
-              <stop offset="55%" stopColor="#0D1E2D" />
-              <stop offset="100%" stopColor="#09131C" />
-            </radialGradient>
-            <linearGradient id="landGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#182634" />
-              <stop offset="100%" stopColor="#101B26" />
-            </linearGradient>
-            <linearGradient id="routeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#22D3EE" stopOpacity="0.85" />
-            </linearGradient>
-          </defs>
-
-          {/* Deep Ocean Base */}
-          <rect width="1000" height="620" fill="url(#seaGlow)" />
-
-          {/* Subtle Geospatial Grid */}
-          <g stroke="rgba(148,163,184,0.07)" strokeWidth="1">
-            {Array.from({ length: 12 }, (_, i) => (
-              <line key={`vx-${i}`} x1={i * 90} y1={0} x2={i * 90} y2={620} />
-            ))}
-            {Array.from({ length: 8 }, (_, i) => (
-              <line key={`hz-${i}`} x1={0} y1={i * 85} x2={1000} y2={i * 85} />
-            ))}
-          </g>
-
-          {scope === 'banten' ? (
-            <>
-              {/* Banten Peninsula Landmass */}
-              <path
-                d="M 420 55 L 540 65 L 690 120 L 920 140 L 1000 180 L 1000 620 L 65 620 L 70 480 L 145 380 L 220 280 L 295 210 L 365 120 Z"
-                fill="url(#landGrad)"
-                stroke="rgba(56, 189, 248, 0.22)"
-                strokeWidth="2"
-              />
-              {/* Bathymetry Coast Contour */}
-              <path
-                d="M 410 42 L 548 52 L 698 106 L 930 128 L 1000 165"
-                fill="none"
-                stroke="rgba(56, 189, 248, 0.12)"
-                strokeWidth="1.5"
-                strokeDasharray="6 6"
-              />
-
-              {/* Major Arteries: Tol Tangerang-Merak, Jl. Raya Anyer, Serang-Pandeglang */}
-              <path
-                d="M 355 152 Q 470 198 635 280 T 940 340"
-                fill="none"
-                stroke="rgba(148, 163, 184, 0.28)"
-                strokeWidth="4"
-                strokeLinecap="round"
-              />
-              <path
-                d="M 465 182 Q 360 250 245 255 T 120 495"
-                fill="none"
-                stroke="rgba(148, 163, 184, 0.2)"
-                strokeWidth="2.5"
-                strokeDasharray="5 5"
-              />
-              <path
-                d="M 650 298 Q 620 420 540 530"
-                fill="none"
-                stroke="rgba(148, 163, 184, 0.2)"
-                strokeWidth="2.5"
-              />
-
-              {/* Topographic Area Labels */}
-              <g fill="rgba(148,163,184,0.45)" fontSize="11" fontFamily="Plus Jakarta Sans, sans-serif">
-                <text x="415" y="95">SURALAYA · MERAK</text>
-                <text x="200" y="245">ANYER</text>
-                <text x="640" y="255">KOTA SERANG</text>
-                <text x="770" y="295">CIRUAS</text>
-                <text x="110" y="540">LABUAN · PANDEGLANG</text>
-                <text x="790" y="560">LEBAK · RANGKASBITUNG</text>
-              </g>
-            </>
-          ) : (
-            <>
-              {/* Java Corridor Landmass */}
-              <path
-                d="M 15 110 L 210 135 L 430 165 L 720 190 L 985 260 L 985 595 L 15 585 Z"
-                fill="url(#landGrad)"
-                stroke="rgba(56, 189, 248, 0.22)"
-                strokeWidth="2"
-              />
-              <path
-                d="M 62 125 Q 240 165 360 245 T 690 365 T 930 515"
-                fill="none"
-                stroke="rgba(148, 163, 184, 0.28)"
-                strokeWidth="3"
-                strokeDasharray="6 6"
-              />
-              <g fill="rgba(148,163,184,0.45)" fontSize="11" fontFamily="Plus Jakarta Sans, sans-serif">
-                <text x="45" y="100">CILEGON HUB</text>
-                <text x="165" y="210">JABODETABEK</text>
-                <text x="345" y="455">TASIKMALAYA</text>
-                <text x="890" y="470">SURABAYA</text>
-              </g>
-            </>
-          )}
-
-          {/* Active Route Lines from Store Hub to En-Route Vehicles */}
-          {mappedPins
-            .filter((p) => p.order.stage === 'dalam_pengiriman' || p.order.stage === 'siap_kirim')
-            .slice(0, 8)
-            .map(({ order, x, y }) => (
-              <path
-                key={`route-${order.id}`}
-                d={`M ${hubPos.x} ${hubPos.y} Q ${(hubPos.x + x) / 2} ${
-                  Math.min(hubPos.y, y) - 26
-                } ${x} ${y}`}
-                fill="none"
-                stroke="rgba(56, 189, 248, 0.28)"
-                strokeWidth="1.6"
-                strokeDasharray="4 4"
-              />
-            ))}
-
-          {/* Highlighted Route to Selected Order */}
-          {selectedPos && (
-            <path
-              d={`M ${hubPos.x} ${hubPos.y} Q ${(hubPos.x + selectedPos.x) / 2} ${
-                Math.min(hubPos.y, selectedPos.y) - 38
-              } ${selectedPos.x} ${selectedPos.y}`}
-              fill="none"
-              stroke="url(#routeGrad)"
-              strokeWidth="3"
-            />
-          )}
-        </svg>
-
-        {/* Interactive DOM Pins Layer over SVG */}
-        <div className="absolute inset-0 pointer-events-none">
-          {/* Central ST Cilegon Store Hub Pin */}
-          <div
-            style={{
-              left: `${(hubPos.x / 1000) * 100}%`,
-              top: `${(hubPos.y / 620) * 100}%`,
-            }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 z-10"
-          >
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#C81E1E] text-white text-[11px] font-semibold shadow-md border border-white/25 whitespace-nowrap">
-              <Truck className="w-3 h-3" />
-              <span>ST Cilegon Hub</span>
-            </div>
-          </div>
-
-          {/* Delivery Order Pins (Halora Pond-pin aesthetic) */}
-          {mappedPins.map(({ order, x, y }) => {
-            const style = STAGE_PIN_COLORS[order.stage];
-            const isSelected = order.id === selectedOrderId;
-            return (
-              <button
-                key={order.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectOrder(order);
-                  setEditingPhoneFor(null);
-                }}
-                aria-label={`Pilih DO ${order.noDo} - ${order.customerName}`}
-                style={{
-                  left: `${(x / 1000) * 100}%`,
-                  top: `${(y / 620) * 100}%`,
-                }}
-                className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium transition-all whitespace-nowrap cursor-pointer ${
-                  isSelected
-                    ? 'z-30 bg-sky-500/40 text-white border border-sky-300 shadow-lg scale-105'
-                    : `z-10 bg-[#0B141D]/90 text-slate-200 border ${style.ring} hover:border-sky-300/70 hover:z-20`
-                }`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${style.dot} shrink-0`} />
-                <span className="font-mono text-[10px] text-slate-200">
-                  {order.noDo.slice(0, 10)}
-                </span>
-                {!compact && isSelected && (
-                  <span className={`text-[10px] ${style.text}`}>
-                    · {order.koli}K
-                  </span>
-                )}
-              </button>
-            );
-          })}
+      {/* Real Google Maps Canvas */}
+      {!hasMapsKey ||
+      loadingStatus === APILoadingStatus.AUTH_FAILURE ||
+      loadingStatus === APILoadingStatus.FAILED ? (
+        <div className="w-full h-full min-h-[380px] flex flex-col items-center justify-center p-6 text-center bg-[#0D1A26]">
+          <MapPin className="w-8 h-8 text-sky-400 mb-2" />
+          <p className="text-sm font-display font-semibold text-white">
+            Google Maps Sedang Tidak Tersedia
+          </p>
+          <p className="text-xs text-slate-400 mt-1 max-w-md">
+            Pastikan kunci API Google Maps aktif dan kuota tersedia. Anda tetap dapat memilih DO dari daftar antrean di samping.
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="w-full h-full min-h-[380px]">
+          <GoogleMap
+            mapId="DEMO_MAP_ID"
+            defaultCenter={SCOPE_VIEW.banten.center}
+            defaultZoom={SCOPE_VIEW.banten.zoom}
+            mapTypeId={mapTypeId}
+            gestureHandling="greedy"
+            disableDefaultUI
+            clickableIcons={false}
+            internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+            style={{ width: '100%', height: '100%' }}
+          >
+            {/* Central ST Cilegon Store Hub AdvancedMarker */}
+            <AdvancedMarker
+              position={{ lat: STORE_HUB.lat, lng: STORE_HUB.lng }}
+              title={STORE_HUB.name}
+              zIndex={40}
+            >
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#13447C] text-white text-[11px] font-semibold shadow-lg border-2 border-white whitespace-nowrap">
+                <Truck className="w-3.5 h-3.5 text-amber-300" />
+                <span>ST Cilegon Hub</span>
+              </div>
+            </AdvancedMarker>
+
+            {/* Delivery Order Markers */}
+            {filteredOrders.map((order) => {
+              const style = STAGE_PIN_COLORS[order.stage];
+              const isSelected = order.id === selectedOrderId;
+              return (
+                <AdvancedMarker
+                  key={order.id}
+                  position={{ lat: order.lat, lng: order.lng }}
+                  title={`${order.noDo} — ${order.customerName}`}
+                  zIndex={isSelected ? 50 : 20}
+                  onClick={() => {
+                    onSelectOrder(order);
+                    setEditingPhoneFor(null);
+                  }}
+                >
+                  <div
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition-transform whitespace-nowrap shadow-md cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#13447C] text-white border-2 border-sky-300 scale-110 shadow-xl'
+                        : `bg-[#0B141D]/92 text-slate-100 border ${style.ring} hover:border-sky-300`
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${style.dot} shrink-0`}
+                    />
+                    <span className="font-mono text-[10px]">
+                      {order.noDo.slice(0, 10)}
+                    </span>
+                    {!compact && isSelected && (
+                      <span className={`text-[10px] ${style.text}`}>
+                        · {order.koli}K
+                      </span>
+                    )}
+                  </div>
+                </AdvancedMarker>
+              );
+            })}
+
+            {/* Real Google Routes API Polyline for Selected Delivery Order */}
+            {selectedOrder && (
+              <SelectedOrderRouteLayer
+                originLat={STORE_HUB.lat}
+                originLng={STORE_HUB.lng}
+                destLat={selectedOrder.lat}
+                destLng={selectedOrder.lng}
+                orderId={selectedOrder.id}
+                onRouteMetrics={setRouteMetrics}
+              />
+            )}
+
+            <MapViewportControls scope={scope} />
+          </GoogleMap>
+        </div>
+      )}
 
       {/* Bottom-Left Map Legend */}
-      <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-xl bg-[#0B141D]/90 border border-white/10 text-[11px] text-slate-300">
+      <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-xl bg-[#0B141D]/90 border border-white/15 shadow-lg text-[11px] text-slate-200">
         {STAGE_ORDER.map((st) => (
-          <span key={st} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className={`w-2 h-2 rounded-full ${STAGE_PIN_COLORS[st].dot}`} />
+          <span
+            key={st}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${STAGE_PIN_COLORS[st].dot}`}
+            />
             <span>{STAGE_SHORT_LABELS[st]}</span>
           </span>
         ))}
       </div>
 
-      {/* Bottom-Right Map Zoom Controls */}
-      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#0B141D]/90 border border-white/10">
-        <button
-          type="button"
-          aria-label="Perbesar Peta"
-          onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.25).toFixed(2))))}
-          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Perkecil Peta"
-          onClick={() => setZoom((z) => Math.max(0.8, Number((z - 0.25).toFixed(2))))}
-          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 cursor-pointer"
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Reset Posisi Peta"
-          onClick={resetViewport}
-          className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* Floating Glass Inspector Card (matching Halora Pond 04 popup at Video 2 00:05!) */}
+      {/* Floating Glass Inspector Card */}
       {selectedOrder && (
         <div
           data-testid="map-inspector-card"
-          className="absolute right-3 top-14 z-30 w-[278px] max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#101C28]/92 backdrop-blur-md border border-white/15 p-3.5 shadow-2xl text-slate-100"
+          className="absolute right-3 top-14 z-30 w-[282px] max-w-[calc(100%-1.5rem)] rounded-2xl bg-[#101C28]/92 backdrop-blur-md border border-white/15 p-3.5 shadow-2xl text-slate-100"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -519,7 +548,9 @@ export function InteractiveRouteMap({
                   {STAGE_LABELS[selectedOrder.stage]}
                 </span>
                 <span className="text-slate-500">·</span>
-                <span className="font-mono text-slate-400">{selectedOrder.noRt}</span>
+                <span className="font-mono text-slate-400">
+                  {selectedOrder.noRt}
+                </span>
               </div>
               <h3 className="mt-1 text-base font-display font-bold text-white leading-snug">
                 {selectedOrder.customerName}
@@ -538,7 +569,7 @@ export function InteractiveRouteMap({
             </button>
           </div>
 
-          {/* Koli & Distance Readout */}
+          {/* Koli & Distance Readout (upgraded with Google Routes distance/duration when ready) */}
           <div className="mt-3 grid grid-cols-3 gap-2 py-2.5 border-y border-white/10 text-xs tabular-nums">
             <div>
               <span className="text-slate-400 block text-[11px]">Jumlah</span>
@@ -547,15 +578,24 @@ export function InteractiveRouteMap({
               </span>
             </div>
             <div>
-              <span className="text-slate-400 block text-[11px]">Jarak</span>
+              <span className="text-slate-400 block text-[11px]">
+                {activeMetrics ? 'Rute Jalan' : 'Jarak'}
+              </span>
               <span className="font-mono font-semibold text-white text-sm">
-                {selectedOrder.distanceKm} km
+                {activeMetrics
+                  ? activeMetrics.distanceKm
+                  : selectedOrder.distanceKm}{' '}
+                km
               </span>
             </div>
             <div>
               <span className="text-slate-400 block text-[11px]">Estimasi</span>
               <span className="font-mono font-semibold text-white text-sm">
-                ±{selectedOrder.etaMinutes} mnt
+                ±
+                {activeMetrics
+                  ? activeMetrics.etaMinutes
+                  : selectedOrder.etaMinutes}{' '}
+                mnt
               </span>
             </div>
           </div>

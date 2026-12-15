@@ -446,6 +446,126 @@ export function createHeadlightBeamTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function createAsphaltBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2400; i++) {
+      const x = (i * 97) % 256;
+      const y = (i * 193) % 256;
+      const shade = i % 3 === 0 ? 175 : i % 2 === 0 ? 110 : 72;
+      ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 20);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createWoodSlatTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#9C6644';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 16) {
+      ctx.fillStyle = x % 32 === 0 ? '#A47148' : '#8F5A38';
+      ctx.fillRect(x, 0, 13, 256);
+      ctx.fillStyle = '#4A2C18';
+      ctx.fillRect(x + 13, 0, 3, 256);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createStandingSeamRoofTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#2D3748';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 24) {
+      ctx.fillStyle = '#39465B';
+      ctx.fillRect(x, 0, 20, 256);
+      ctx.fillStyle = '#1A202C';
+      ctx.fillRect(x + 20, 0, 4, 256);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createConcretePaverTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#DFE4EA';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(100,116,139,0.22)';
+    ctx.lineWidth = 2;
+    for (let g = 0; g <= 256; g += 64) {
+      ctx.beginPath();
+      ctx.moveTo(g, 0);
+      ctx.lineTo(g, 256);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, g);
+      ctx.lineTo(256, g);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 6);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createSoftContactShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(2, 6, 23, 0.56)');
+    grad.addColorStop(0.55, 'rgba(2, 6, 23, 0.24)');
+    grad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export interface SharedLogisticsMaterials {
   fleetNavyPaint: THREE.MeshPhysicalMaterial;
   accentCrimsonPaint: THREE.MeshPhysicalMaterial;
@@ -458,7 +578,7 @@ export interface SharedLogisticsMaterials {
   carDarkBlue: THREE.MeshPhysicalMaterial;
   tireRubber: THREE.MeshStandardMaterial;
   wheelRimBlue: THREE.MeshStandardMaterial;
-  wheelRimChrome: THREE.MeshStandardMaterial;
+  wheelRimChrome: THREE.MeshPhysicalMaterial;
   windshieldGlass: THREE.MeshPhysicalMaterial;
   curtainGlass: THREE.MeshPhysicalMaterial;
   headlightGlow: THREE.MeshStandardMaterial;
@@ -483,6 +603,7 @@ export interface SharedLogisticsMaterials {
   foliageDark: THREE.MeshStandardMaterial;
   trunk: THREE.MeshStandardMaterial;
   water: THREE.MeshPhysicalMaterial;
+  contactShadowMat: THREE.MeshBasicMaterial;
 }
 
 export function createSharedMaterials(
@@ -493,86 +614,109 @@ export function createSharedMaterials(
   cardboardTex.anisotropy = maxAnisotropy;
   const radialGlowTex = createRadialGlowTexture();
   const beamTex = createHeadlightBeamTexture();
+  const asphaltBumpTex = createAsphaltBumpTexture();
+  asphaltBumpTex.anisotropy = maxAnisotropy;
+  const woodSlatTex = createWoodSlatTexture();
+  woodSlatTex.anisotropy = maxAnisotropy;
+  const roofSeamTex = createStandingSeamRoofTexture();
+  roofSeamTex.anisotropy = maxAnisotropy;
+  const concretePaverTex = createConcretePaverTexture();
+  concretePaverTex.anisotropy = maxAnisotropy;
+  const contactShadowTex = createSoftContactShadowTexture();
 
   return {
     fleetNavyPaint: new THREE.MeshPhysicalMaterial({
       color: 0x13447c,
-      roughness: 0.24,
-      metalness: 0.22,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.16,
+      roughness: 0.22,
+      metalness: 0.26,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.14,
+      reflectivity: 0.9,
     }),
     accentCrimsonPaint: new THREE.MeshPhysicalMaterial({
       color: 0xea580c,
-      roughness: 0.36,
-      metalness: 0.18,
-      clearcoat: 0.5,
+      roughness: 0.34,
+      metalness: 0.2,
+      clearcoat: 0.58,
     }),
     whitePaint: new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
-      roughness: 0.45,
-      metalness: 0.06,
+      roughness: 0.38,
+      metalness: 0.08,
     }),
     slateMetal: new THREE.MeshStandardMaterial({
       color: 0x334155,
-      roughness: 0.36,
-      metalness: 0.65,
+      roughness: 0.34,
+      metalness: 0.7,
     }),
     darkChassis: new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.72,
-      metalness: 0.3,
+      roughness: 0.68,
+      metalness: 0.34,
     }),
     charcoalRoof: new THREE.MeshStandardMaterial({
-      color: 0x2d3748,
-      roughness: 0.78,
-      metalness: 0.12,
+      color: 0xffffff,
+      map: roofSeamTex,
+      bumpMap: roofSeamTex,
+      bumpScale: 0.04,
+      roughness: 0.72,
+      metalness: 0.18,
     }),
     warmWood: new THREE.MeshStandardMaterial({
-      color: 0x9c6644,
-      roughness: 0.72,
+      color: 0xffffff,
+      map: woodSlatTex,
+      bumpMap: woodSlatTex,
+      bumpScale: 0.04,
+      roughness: 0.68,
       metalness: 0.04,
     }),
     carSilver: new THREE.MeshPhysicalMaterial({
       color: 0xcbd5e1,
-      roughness: 0.22,
-      metalness: 0.65,
-      clearcoat: 0.9,
+      roughness: 0.18,
+      metalness: 0.72,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.1,
     }),
     carDarkBlue: new THREE.MeshPhysicalMaterial({
       color: 0x13447c,
-      roughness: 0.22,
-      metalness: 0.45,
-      clearcoat: 0.9,
+      roughness: 0.18,
+      metalness: 0.48,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.1,
     }),
     tireRubber: new THREE.MeshStandardMaterial({
-      color: 0x171717,
+      color: 0x141619,
       roughness: 0.9,
       metalness: 0.04,
     }),
     wheelRimBlue: new THREE.MeshStandardMaterial({
       color: 0x13447c,
-      roughness: 0.28,
-      metalness: 0.65,
+      roughness: 0.26,
+      metalness: 0.68,
     }),
-    wheelRimChrome: new THREE.MeshStandardMaterial({
+    wheelRimChrome: new THREE.MeshPhysicalMaterial({
       color: 0xe2e8f0,
-      roughness: 0.2,
-      metalness: 0.88,
+      roughness: 0.14,
+      metalness: 0.92,
+      clearcoat: 0.8,
     }),
     windshieldGlass: new THREE.MeshPhysicalMaterial({
       color: 0x0f172a,
-      roughness: 0.1,
-      metalness: 0.24,
+      roughness: 0.08,
+      metalness: 0.25,
       clearcoat: 1.0,
+      ior: 1.52,
+      reflectivity: 0.95,
       opacity: 0.88,
       transparent: true,
     }),
     curtainGlass: new THREE.MeshPhysicalMaterial({
       color: 0x93c5fd,
-      roughness: 0.14,
-      metalness: 0.2,
-      clearcoat: 0.95,
+      roughness: 0.09,
+      metalness: 0.22,
+      clearcoat: 1.0,
+      ior: 1.52,
+      reflectivity: 0.95,
       opacity: 0.56,
       transparent: true,
     }),
@@ -615,8 +759,8 @@ export function createSharedMaterials(
       color: 0x1e293b,
       emissive: 0xfbbf24,
       emissiveIntensity: 0.08,
-      roughness: 0.18,
-      metalness: 0.35,
+      roughness: 0.16,
+      metalness: 0.38,
     }),
     beaconGlow: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -632,17 +776,20 @@ export function createSharedMaterials(
     roadMat: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: roadTex,
-      roughness: 0.84,
-      metalness: 0.04,
+      bumpMap: asphaltBumpTex,
+      bumpScale: 0.04,
+      roughness: 0.78,
+      metalness: 0.06,
     }),
     concrete: new THREE.MeshStandardMaterial({
       color: 0xdbe0e6,
-      roughness: 0.86,
+      map: concretePaverTex,
+      roughness: 0.84,
       metalness: 0.03,
     }),
     wallLight: new THREE.MeshStandardMaterial({
       color: 0xf4f6f9,
-      roughness: 0.72,
+      roughness: 0.68,
       metalness: 0.04,
     }),
     safetyYellow: new THREE.MeshStandardMaterial({
@@ -696,10 +843,19 @@ export function createSharedMaterials(
       metalness: 0.0,
     }),
     water: new THREE.MeshPhysicalMaterial({
-      color: 0x38bdf8,
-      roughness: 0.14,
-      metalness: 0.12,
-      clearcoat: 0.95,
+      color: 0x0ea5e9,
+      roughness: 0.06,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      ior: 1.33,
+      reflectivity: 0.96,
+    }),
+    contactShadowMat: new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.85,
     }),
   };
 }
@@ -718,15 +874,39 @@ export function buildDeliveryTruck(
   wrapTexLeft?: THREE.Texture
 ): THREE.Group {
   const truck = new THREE.Group();
+  const bodyRoot = new THREE.Group();
+  truck.add(bodyRoot);
 
-  // 1. Chassis frame
+  // Soft Blender-style contact shadow disc directly beneath truck chassis
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.8, 6.4),
+    mats.contactShadowMat
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, 0.028, -0.15);
+  truck.add(contactShadow);
+
+  // 1. Chassis frame + side underrun safety bars + fuel tank
   const chassis = new THREE.Mesh(
     new THREE.BoxGeometry(1.55, 0.22, 5.55),
     mats.darkChassis
   );
   chassis.position.set(0, 0.42, 0);
   chassis.castShadow = true;
-  truck.add(chassis);
+  bodyRoot.add(chassis);
+
+  const fuelTankGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.9, 12);
+  fuelTankGeo.rotateX(Math.PI / 2);
+  const fuelTank = new THREE.Mesh(fuelTankGeo, mats.wheelRimChrome);
+  fuelTank.position.set(0.72, 0.36, 0.65);
+  bodyRoot.add(fuelTank);
+
+  const sideGuardGeo = new THREE.BoxGeometry(0.06, 0.12, 1.7);
+  for (const sx of [-0.82, 0.82]) {
+    const guard = new THREE.Mesh(sideGuardGeo, mats.slateMetal);
+    guard.position.set(sx, 0.34, 0.45);
+    bodyRoot.add(guard);
+  }
 
   // 2. Cargo Box with multi-material UV faces matching Foto 1
   const boxGeo = new THREE.BoxGeometry(1.8, 1.76, 4.05);
@@ -735,18 +915,18 @@ export function buildDeliveryTruck(
     const rightMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: wrapTexRight,
-      roughness: 0.28,
+      roughness: 0.26,
       metalness: 0.1,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.18,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.15,
     });
     const leftMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: wrapTexLeft,
-      roughness: 0.28,
+      roughness: 0.26,
       metalness: 0.1,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.18,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.15,
     });
     cargoMaterials = [
       rightMat, // +X
@@ -764,7 +944,7 @@ export function buildDeliveryTruck(
   cargoBox.position.set(0, 1.4, -0.78);
   cargoBox.castShadow = true;
   cargoBox.receiveShadow = true;
-  truck.add(cargoBox);
+  bodyRoot.add(cargoBox);
 
   // 3. Top trim cap (#13447C band)
   const roofCap = new THREE.Mesh(
@@ -772,7 +952,7 @@ export function buildDeliveryTruck(
     variant === 'store-navy' ? mats.fleetNavyPaint : mats.whitePaint
   );
   roofCap.position.set(0, 2.31, -0.78);
-  truck.add(roofCap);
+  bodyRoot.add(roofCap);
 
   // 4. White Cab body (matching Foto 1!)
   const cab = new THREE.Mesh(
@@ -781,16 +961,23 @@ export function buildDeliveryTruck(
   );
   cab.position.set(0, 1.15, 2.02);
   cab.castShadow = true;
-  truck.add(cab);
+  bodyRoot.add(cab);
 
-  // 5. #13447C Upper Cab Aero Fairing (signature Foto-1 detail!)
+  // 5. #13447C Upper Cab Aero Fairing + amber roof clearance beacons
   const aero = new THREE.Mesh(
     new THREE.BoxGeometry(1.64, 0.38, 0.96),
     mats.fleetNavyPaint
   );
   aero.position.set(0, 1.94, 1.82);
   aero.rotation.x = 0.28;
-  truck.add(aero);
+  bodyRoot.add(aero);
+
+  const clearanceGeo = new THREE.BoxGeometry(0.14, 0.07, 0.08);
+  for (const cx of [-0.45, 0, 0.45]) {
+    const cl = new THREE.Mesh(clearanceGeo, mats.headlightGlow);
+    cl.position.set(cx, 2.13, 2.18);
+    bodyRoot.add(cl);
+  }
 
   // 6. Windshield + side cab windows
   const windshield = new THREE.Mesh(
@@ -798,22 +985,27 @@ export function buildDeliveryTruck(
     mats.windshieldGlass
   );
   windshield.position.set(0, 1.36, 2.68);
-  truck.add(windshield);
+  bodyRoot.add(windshield);
 
-  // Front #13447C grille stripe + bumper
+  const sideWinGeo = new THREE.BoxGeometry(1.7, 0.44, 0.65);
+  const sideWin = new THREE.Mesh(sideWinGeo, mats.windshieldGlass);
+  sideWin.position.set(0, 1.36, 2.18);
+  bodyRoot.add(sideWin);
+
+  // Front #13447C grille stripe + bumper + chrome emblem
   const grille = new THREE.Mesh(
     new THREE.BoxGeometry(1.24, 0.24, 0.06),
     mats.fleetNavyPaint
   );
   grille.position.set(0, 0.88, 2.71);
-  truck.add(grille);
+  bodyRoot.add(grille);
 
   const bumper = new THREE.Mesh(
     new THREE.BoxGeometry(1.72, 0.26, 0.16),
     mats.slateMetal
   );
   bumper.position.set(0, 0.45, 2.72);
-  truck.add(bumper);
+  bodyRoot.add(bumper);
 
   // 7. Twin headlights + Night feathered light beam cones
   const hlGeo = new THREE.BoxGeometry(0.24, 0.14, 0.06);
@@ -823,20 +1015,23 @@ export function buildDeliveryTruck(
   for (const hx of [-0.56, 0.56]) {
     const hl = new THREE.Mesh(hlGeo, mats.headlightGlow);
     hl.position.set(hx, 0.72, 2.71);
-    truck.add(hl);
+    bodyRoot.add(hl);
 
     const beam = new THREE.Mesh(beamGeo, mats.headlightBeam);
     beam.position.set(hx, 0.56, 4.7);
     beam.rotation.x = 0.06;
-    truck.add(beam);
+    bodyRoot.add(beam);
   }
 
-  // 8. Twin red taillights
+  // 8. Twin red taillights + rear rubber mudflaps
   const tlGeo = new THREE.BoxGeometry(0.22, 0.12, 0.06);
+  const flapGeo = new THREE.BoxGeometry(0.32, 0.24, 0.04);
   for (const tx of [-0.62, 0.62]) {
     const tl = new THREE.Mesh(tlGeo, mats.taillightGlow);
     tl.position.set(tx, 0.54, -2.81);
-    truck.add(tl);
+    const flap = new THREE.Mesh(flapGeo, mats.tireRubber);
+    flap.position.set(tx, 0.25, -2.42);
+    bodyRoot.add(tl, flap);
   }
 
   // 9. Side mirrors
@@ -845,9 +1040,9 @@ export function buildDeliveryTruck(
   mirrorL.position.set(-0.92, 1.35, 2.48);
   const mirrorR = new THREE.Mesh(mirrorGeo, mats.darkChassis);
   mirrorR.position.set(0.92, 1.35, 2.48);
-  truck.add(mirrorL, mirrorR);
+  bodyRoot.add(mirrorL, mirrorR);
 
-  // 10. Wheels with #13447C blue hubs & chrome outer rim ring (matching Foto 1!)
+  // 10. Wheels with #13447C blue hubs & chrome outer rim ring (grouped per axle for Seedance spin!)
   const tireGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.25, 16);
   tireGeo.rotateZ(Math.PI / 2);
   const chromeGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.265, 14);
@@ -864,17 +1059,20 @@ export function buildDeliveryTruck(
     [0.84, -1.72],
   ];
 
+  const wheels: THREE.Object3D[] = [];
   for (const [wx, wz] of wheelPositions) {
+    const wheelGroup = new THREE.Group();
+    wheelGroup.position.set(wx, 0.37, wz);
     const tire = new THREE.Mesh(tireGeo, mats.tireRubber);
-    tire.position.set(wx, 0.37, wz);
     tire.castShadow = true;
     const chrome = new THREE.Mesh(chromeGeo, mats.wheelRimChrome);
-    chrome.position.set(wx, 0.37, wz);
     const blueHub = new THREE.Mesh(blueHubGeo, mats.wheelRimBlue);
-    blueHub.position.set(wx, 0.37, wz);
-    truck.add(tire, chrome, blueHub);
+    wheelGroup.add(tire, chrome, blueHub);
+    truck.add(wheelGroup);
+    wheels.push(wheelGroup);
   }
 
+  truck.userData = { wheels, bodyRoot };
   return truck;
 }
 
@@ -886,6 +1084,17 @@ export function buildCityCar(
   colorVariant: 'silver' | 'navy' | 'white' = 'silver'
 ): THREE.Group {
   const car = new THREE.Group();
+  const bodyRoot = new THREE.Group();
+  car.add(bodyRoot);
+
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 3.6),
+    mats.contactShadowMat
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, 0.025, 0);
+  car.add(contactShadow);
+
   const bodyMat =
     colorVariant === 'navy'
       ? mats.carDarkBlue
@@ -896,19 +1105,19 @@ export function buildCityCar(
   const lower = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.5, 3.05), bodyMat);
   lower.position.set(0, 0.45, 0);
   lower.castShadow = true;
-  car.add(lower);
+  bodyRoot.add(lower);
 
   const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.46, 1.68), bodyMat);
   cabin.position.set(0, 0.92, -0.15);
   cabin.castShadow = true;
-  car.add(cabin);
+  bodyRoot.add(cabin);
 
   const glassBand = new THREE.Mesh(
     new THREE.BoxGeometry(1.25, 0.34, 1.72),
     mats.windshieldGlass
   );
   glassBand.position.set(0, 0.88, -0.15);
-  car.add(glassBand);
+  bodyRoot.add(glassBand);
 
   const hlGeo = new THREE.BoxGeometry(0.22, 0.1, 0.05);
   for (const hx of [-0.46, 0.46]) {
@@ -916,22 +1125,31 @@ export function buildCityCar(
     hl.position.set(hx, 0.48, 1.53);
     const tl = new THREE.Mesh(hlGeo, mats.taillightGlow);
     tl.position.set(hx, 0.48, -1.53);
-    car.add(hl, tl);
+    bodyRoot.add(hl, tl);
   }
 
   const tireGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
   tireGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.195, 10);
+  rimGeo.rotateZ(Math.PI / 2);
+
+  const wheels: THREE.Object3D[] = [];
   for (const [wx, wz] of [
     [-0.66, 0.94],
     [0.66, 0.94],
     [-0.66, -0.94],
     [0.66, -0.94],
   ]) {
+    const wg = new THREE.Group();
+    wg.position.set(wx, 0.24, wz);
     const w = new THREE.Mesh(tireGeo, mats.tireRubber);
-    w.position.set(wx, 0.24, wz);
-    car.add(w);
+    const r = new THREE.Mesh(rimGeo, mats.wheelRimChrome);
+    wg.add(w, r);
+    car.add(wg);
+    wheels.push(wg);
   }
 
+  car.userData = { wheels, bodyRoot };
   return car;
 }
 
@@ -1418,26 +1636,30 @@ export function buildPalmTree(
 ): THREE.Group {
   const palm = new THREE.Group();
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.11, 0.18, 3.1, 7),
+    new THREE.CylinderGeometry(0.11, 0.19, 3.15, 8),
     mats.trunk
   );
-  trunk.position.y = 1.55;
+  trunk.position.y = 1.57;
   trunk.castShadow = true;
   palm.add(trunk);
 
-  const frondGeo = new THREE.ConeGeometry(0.42, 1.7, 5);
+  const crownGroup = new THREE.Group();
+  crownGroup.position.set(0, 3.12, 0);
+  const frondGeo = new THREE.ConeGeometry(0.42, 1.75, 5);
   frondGeo.rotateX(Math.PI * 0.42);
-  for (let i = 0; i < 6; i++) {
-    const angle = (i / 6) * Math.PI * 2;
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
     const frond = new THREE.Mesh(
       frondGeo,
       i % 2 === 0 ? mats.foliageLight : mats.foliageDark
     );
-    frond.position.set(Math.sin(angle) * 0.68, 3.1, Math.cos(angle) * 0.68);
+    frond.position.set(Math.sin(angle) * 0.68, 0, Math.cos(angle) * 0.68);
     frond.rotation.y = angle;
-    palm.add(frond);
+    crownGroup.add(frond);
   }
+  palm.add(crownGroup);
 
+  palm.userData = { crownGroup };
   palm.scale.setScalar(scale);
   return palm;
 }
@@ -1475,7 +1697,7 @@ export function buildStreetLamp(mats: SharedLogisticsMaterials): THREE.Group {
   lamp.add(bulb);
 
   const pool = new THREE.Mesh(
-    new THREE.CircleGeometry(3.6, 24),
+    new THREE.CircleGeometry(3.8, 24),
     mats.lampPoolGlow
   );
   pool.rotation.x = -Math.PI / 2;
@@ -1556,10 +1778,19 @@ export function buildWarehouseRack(
 }
 
 /**
- * Builds a composite 6-part forklift matching the #13447C store fleet vibe.
+ * Builds a composite forklift matching the #13447C store fleet with animated fork carriage & carried koli.
  */
 export function buildForklift(mats: SharedLogisticsMaterials): THREE.Group {
   const fl = new THREE.Group();
+
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.6, 2.3),
+    mats.contactShadowMat
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, 0.02, 0.15);
+  fl.add(contactShadow);
+
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(1.0, 0.85, 1.55),
     mats.fleetNavyPaint
@@ -1579,13 +1810,33 @@ export function buildForklift(mats: SharedLogisticsMaterials): THREE.Group {
   beacon.position.set(0, 1.9, -0.15);
   fl.add(beacon);
 
-  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.0, 0.12), mats.slateMetal);
-  mast.position.set(0, 1.15, 0.88);
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.1, 0.12), mats.slateMetal);
+  mast.position.set(0, 1.2, 0.88);
   fl.add(mast);
 
+  // Moving fork carriage + pallet & koli box for Seedance lifting choreography
+  const forkCarriage = new THREE.Group();
+  forkCarriage.position.set(0, 0.26, 1.32);
+
   const fork = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.06, 0.85), mats.slateMetal);
-  fork.position.set(0, 0.25, 1.32);
-  fl.add(fork);
+  forkCarriage.add(fork);
+
+  const carriedPallet = new THREE.Mesh(
+    new THREE.BoxGeometry(0.88, 0.08, 0.78),
+    mats.woodPallet
+  );
+  carriedPallet.position.set(0, 0.08, 0.05);
+  forkCarriage.add(carriedPallet);
+
+  const carriedBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.62, 0.52, 0.58),
+    mats.cardboard
+  );
+  carriedBox.position.set(0, 0.38, 0.05);
+  carriedBox.castShadow = true;
+  forkCarriage.add(carriedBox);
+
+  fl.add(forkCarriage);
 
   const wheelGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.18, 12);
   wheelGeo.rotateZ(Math.PI / 2);
@@ -1599,6 +1850,8 @@ export function buildForklift(mats: SharedLogisticsMaterials): THREE.Group {
     w.position.set(wx, 0.22, wz);
     fl.add(w);
   }
+
+  fl.userData = { forkCarriage };
   return fl;
 }
 
