@@ -107,14 +107,26 @@ export function parseCsvRows(csvText: string): string[][] {
   return rows;
 }
 
-export function parseUserAccounts(csvText: string): OperatorAccount[] {
-  const rows = parseCsvRows(csvText);
+export function colIndexToLetter(index: number): string {
+  let n = Math.max(0, Math.floor(index));
+  let result = '';
+  while (n >= 0) {
+    result = String.fromCharCode((n % 26) + 65) + result;
+    n = Math.floor(n / 26) - 1;
+  }
+  return result;
+}
+
+export function parseUserAccountRows(rows: string[][]): OperatorAccount[] {
   const accounts: OperatorAccount[] = [];
 
   for (const row of rows) {
-    const name = (row[0] ?? '').trim();
-    const pin = (row[1] ?? '').trim();
+    const first = (row[0] ?? '').trim();
+    const second = (row[1] ?? '').trim();
+    const name = first || second;
+    const pin = first ? second : (row[2] ?? '').trim();
     if (!name || !pin) continue;
+    if (name.toUpperCase() === 'NAMA' || name.toUpperCase() === 'USER') continue;
     accounts.push({
       name,
       pin,
@@ -126,6 +138,10 @@ export function parseUserAccounts(csvText: string): OperatorAccount[] {
   }
 
   return accounts;
+}
+
+export function parseUserAccounts(csvText: string): OperatorAccount[] {
+  return parseUserAccountRows(parseCsvRows(csvText));
 }
 
 export function normalizeDoStatus(
@@ -372,35 +388,202 @@ export function geocodeAddressBanten(
   return { lat, lng, region, distanceKm, etaMinutes };
 }
 
-export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
-  const rows = parseCsvRows(csvText);
-  if (rows.length < 2) return [];
+export interface SheetColumnLayout {
+  leadingOffset: number;
+  noCol: number;
+  noDoCol: number;
+  noReceiptCol: number;
+  customerCol: number;
+  addressCol: number;
+  koliCol: number;
+  smtCol: number;
+  dateCol: number;
+  noRtCol: number;
+  statusCol: number;
+  statusColLetter: string;
+  rtColLetter: string;
+}
 
-  const headerIdx = rows.findIndex(
-    (r) =>
-      r.some((c) => c.trim().toUpperCase() === 'NOMOR DO') ||
-      r.some((c) => c.trim().toUpperCase() === 'NO DO')
+function detectSheetColumnLayout(rows: string[][]): {
+  startRow: number;
+  layout: SheetColumnLayout;
+} {
+  const headerIdx = rows.findIndex((r) =>
+    r.some((c) => {
+      const u = c.trim().toUpperCase();
+      return (
+        u === 'NOMOR DO' ||
+        u === 'NO DO' ||
+        u === 'NO. DO' ||
+        u.includes('NOMOR DO')
+      );
+    })
   );
-  const startRow = headerIdx >= 0 ? headerIdx + 1 : 1;
+
+  if (headerIdx < 0) {
+    return {
+      startRow: 1,
+      layout: {
+        leadingOffset: 1,
+        noCol: 1,
+        noDoCol: 2,
+        noReceiptCol: 3,
+        customerCol: 4,
+        addressCol: 5,
+        koliCol: 6,
+        smtCol: 7,
+        dateCol: 8,
+        noRtCol: 9,
+        statusCol: 10,
+        statusColLetter: colIndexToLetter(10),
+        rtColLetter: colIndexToLetter(9),
+      },
+    };
+  }
+
+  const header = rows[headerIdx].map((c) => c.trim().toUpperCase());
+  const leadingOffset = (header[0] ?? '') === '' ? 1 : 0;
+
+  const findCol = (patterns: string[], fallback: number): number => {
+    const idx = header.findIndex((cell) =>
+      patterns.some((p) => cell.includes(p))
+    );
+    return idx >= 0 ? idx : fallback;
+  };
+
+  const noIdx = header.findIndex(
+    (cell) => cell === 'NO' || cell === 'NO.' || cell === 'NO URUT'
+  );
+  const noCol = noIdx >= 0 ? noIdx : leadingOffset;
+  const noDoCol = findCol(['NOMOR DO', 'NO DO', 'NO. DO'], leadingOffset + 1);
+  const noReceiptCol = findCol(
+    ['NOMOR RECEIPT', 'NO RECEIPT', 'RECEIPT'],
+    leadingOffset + 2
+  );
+  const customerCol = findCol(
+    ['NAMA CUSTOMER', 'CUSTOMER'],
+    leadingOffset + 3
+  );
+  const addressCol = findCol(
+    ['ALAMAT CUSTOMER', 'ALAMAT'],
+    leadingOffset + 4
+  );
+  const koliCol = findCol(['KOLI', 'QTY'], leadingOffset + 5);
+  const smtCol = findCol(['NAMA SMT', 'SMT'], leadingOffset + 6);
+  const dateCol = findCol(
+    ['TANGGAL PENGIRIMAN', 'TANGGAL', 'TGL'],
+    leadingOffset + 7
+  );
+  const noRtCol = findCol(
+    ['NOMOR REQUEST TRANSPORT', 'REQUEST TRANSPORT', 'NO RT', 'NO. RT'],
+    leadingOffset + 8
+  );
+  const statusCol = findCol(
+    ['KETERANGAN STATUS', 'STATUS PENGIRIMAN', 'STATUS'],
+    leadingOffset + 9
+  );
+
+  return {
+    startRow: headerIdx + 1,
+    layout: {
+      leadingOffset,
+      noCol,
+      noDoCol,
+      noReceiptCol,
+      customerCol,
+      addressCol,
+      koliCol,
+      smtCol,
+      dateCol,
+      noRtCol,
+      statusCol,
+      statusColLetter: colIndexToLetter(statusCol),
+      rtColLetter: colIndexToLetter(noRtCol),
+    },
+  };
+}
+
+export function buildAppendRowValues(
+  payload: {
+    no: number;
+    noDo: string;
+    noReceipt: string;
+    customerName: string;
+    address: string;
+    koli: number;
+    smtName: string;
+    deliveryDate: string;
+    noRt: string;
+    statusLabel: string;
+  },
+  layout?: SheetColumnLayout
+): string[] {
+  const l = layout ?? {
+    leadingOffset: 1,
+    noCol: 1,
+    noDoCol: 2,
+    noReceiptCol: 3,
+    customerCol: 4,
+    addressCol: 5,
+    koliCol: 6,
+    smtCol: 7,
+    dateCol: 8,
+    noRtCol: 9,
+    statusCol: 10,
+    statusColLetter: 'K',
+    rtColLetter: 'J',
+  };
+  const maxCol = Math.max(
+    l.noCol,
+    l.noDoCol,
+    l.noReceiptCol,
+    l.customerCol,
+    l.addressCol,
+    l.koliCol,
+    l.smtCol,
+    l.dateCol,
+    l.noRtCol,
+    l.statusCol
+  );
+  const row = Array.from({ length: maxCol + 1 }, () => '');
+  row[l.noCol] = String(payload.no);
+  row[l.noDoCol] = payload.noDo;
+  row[l.noReceiptCol] = payload.noReceipt || '-';
+  row[l.customerCol] = payload.customerName;
+  row[l.addressCol] = payload.address;
+  row[l.koliCol] = String(payload.koli);
+  row[l.smtCol] = payload.smtName || 'Tim Store Cilegon';
+  row[l.dateCol] = payload.deliveryDate;
+  row[l.noRtCol] = payload.noRt || '';
+  row[l.statusCol] = payload.statusLabel;
+  return row;
+}
+
+export function parseLogbookRowsWithMeta(rows: string[][]): {
+  orders: DeliveryOrder[];
+  layout: SheetColumnLayout;
+} {
+  const { startRow, layout } = detectSheetColumnLayout(rows);
+  if (rows.length < 2) {
+    return { orders: [], layout };
+  }
 
   const orders: DeliveryOrder[] = [];
 
   for (let i = startRow; i < rows.length; i++) {
     const r = rows[i];
-    if (!r || r.length < 5) continue;
+    if (!r || r.length < 3) continue;
 
-    // Sheet LOGBOOK_DATA has leading empty col A (index 0)
-    const offset = (r[0] ?? '').trim() === '' ? 1 : 0;
-    const noRaw = (r[offset] ?? '').trim();
-    const noDo = (r[offset + 1] ?? '').trim();
-    const noReceipt = (r[offset + 2] ?? '').trim();
-    const customerName = (r[offset + 3] ?? '').trim();
-    const address = (r[offset + 4] ?? '').trim();
-    const koliRaw = (r[offset + 5] ?? '').trim();
-    const smtName = (r[offset + 6] ?? '').trim() || 'Tim Store Cilegon';
-    const deliveryDate = (r[offset + 7] ?? '').trim() || '2026-12-01';
-    const noRt = (r[offset + 8] ?? '').trim();
-    const rawStatus = (r[offset + 9] ?? '').trim() || 'Persiapan Barang';
+    const noRaw = (r[layout.noCol] ?? '').trim();
+    const noDo = (r[layout.noDoCol] ?? '').trim();
+    const noReceipt = (r[layout.noReceiptCol] ?? '').trim();
+    const customerName = (r[layout.customerCol] ?? '').trim();
+    const address = (r[layout.addressCol] ?? '').trim();
+    const koliRaw = (r[layout.koliCol] ?? '').trim();
+    const smtName = (r[layout.smtCol] ?? '').trim() || 'Tim Store Cilegon';
+    const deliveryDate = (r[layout.dateCol] ?? '').trim() || '2026-12-01';
+    const noRt = (r[layout.noRtCol] ?? '').trim();
+    const rawStatus = (r[layout.statusCol] ?? '').trim() || 'Persiapan Barang';
 
     if (!noDo && !customerName) continue;
 
@@ -409,7 +592,9 @@ export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
     const koli = Number.isFinite(koliParsed) && koliParsed > 0 ? koliParsed : 1;
 
     const dayMatch = deliveryDate.match(/(\d{2})$/);
-    const dayNumber = dayMatch ? Math.min(31, Math.max(1, Number.parseInt(dayMatch[1], 10))) : 1;
+    const dayNumber = dayMatch
+      ? Math.min(31, Math.max(1, Number.parseInt(dayMatch[1], 10)))
+      : 1;
 
     const { stage, health, fleetType } = normalizeDoStatus(rawStatus, noRt);
     const geo = geocodeAddressBanten(address, customerName, no);
@@ -425,7 +610,11 @@ export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
       },
     ];
 
-    if (stage === 'siap_kirim' || stage === 'dalam_pengiriman' || stage === 'diterima') {
+    if (
+      stage === 'siap_kirim' ||
+      stage === 'dalam_pengiriman' ||
+      stage === 'diterima'
+    ) {
       timeline.push({
         stage: 'siap_kirim',
         label: 'Barang selesai dikemas & siap kirim',
@@ -478,10 +667,21 @@ export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
       phone: '',
       updatedAt: `${deliveryDate}T09:00:00`,
       timeline,
+      sheetRowNumber: i + 1,
+      statusColLetter: layout.statusColLetter,
+      rtColLetter: layout.rtColLetter,
     });
   }
 
-  return orders;
+  return { orders, layout };
+}
+
+export function parseLogbookRows(rows: string[][]): DeliveryOrder[] {
+  return parseLogbookRowsWithMeta(rows).orders;
+}
+
+export function parseLogbookCsv(csvText: string): DeliveryOrder[] {
+  return parseLogbookRows(parseCsvRows(csvText));
 }
 
 export function getNextStage(current: DOStage): DOStage {

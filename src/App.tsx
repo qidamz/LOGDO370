@@ -4,32 +4,59 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import seedData from './data/sheetSeed.json';
+import type { User } from 'firebase/auth';
+import {
+  AuthLoadingScreen,
+  GoogleConnectScreen,
+} from './components/auth/GoogleConnectScreen';
 import {
   DashboardOS,
   type DashboardTab,
 } from './components/dashboard/DashboardOS';
+import { DriveSpreadsheetModal } from './components/dashboard/DriveSpreadsheetModal';
+import {
+  SheetActionModal,
+  type PendingSheetMutation,
+} from './components/dashboard/SheetActionModal';
 import { LogisticsWorld3D } from './components/three/LogisticsWorld3D';
+import {
+  clearAccessToken,
+  getAccessToken,
+  initGoogleAuth,
+  logoutGoogle,
+  signInWithGoogle,
+} from './services/googleAuth';
+import {
+  GoogleApiError,
+  appendSheetRow,
+  createNewLogbookSpreadsheet,
+  fetchSheetValues,
+  fetchSpreadsheetMeta,
+  listDriveSpreadsheets,
+  selectPreferredLogbookTab,
+  updateSheetCellRange,
+} from './services/googleSheetsApi';
 import type {
   DOStage,
   DeliveryOrder,
+  DriveSpreadsheetItem,
   Scene3DId,
+  SpreadsheetMeta,
   WhatsAppNotification,
   WhatsAppRules,
 } from './types/delivery';
 import {
+  SHEET_ID,
   STAGE_LABELS,
+  type SheetColumnLayout,
+  buildAppendRowValues,
+  buildWaMeUrl,
+  buildWhatsAppMessage,
   computeDashboardStats,
   computeOrdersSignature,
-  parseLogbookCsv,
-  parseUserAccounts,
+  parseLogbookRowsWithMeta,
+  parseUserAccountRows,
 } from './utils/sheetParser';
-
-const INITIAL_ORDERS = parseLogbookCsv(seedData.logbookCsv);
-const INITIAL_ACCOUNTS = parseUserAccounts(seedData.usersCsv).map((a) => ({
-  name: a.name,
-  role: a.role,
-}));
 
 const DEFAULT_RULES: WhatsAppRules = {
   onPersiapan: true,
@@ -46,6 +73,35 @@ export default function App() {
     () => new URLSearchParams(window.location.search),
     []
   );
+
+  // Google Workspace OAuth Gate State
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [needsAuth, setNeedsAuth] = useState(true);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  // Active Google Spreadsheet & Drive State
+  const [activeSpreadsheetId, setActiveSpreadsheetId] =
+    useState<string>(SHEET_ID);
+  const [activeMeta, setActiveMeta] = useState<SpreadsheetMeta | null>(null);
+  const [activeTabTitle, setActiveTabTitle] = useState<string>('');
+  const [sheetLayout, setSheetLayout] = useState<SheetColumnLayout | null>(null);
+  const [loadingSheet, setLoadingSheet] = useState(false);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+
+  // Drive Picker Modal State
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [driveFiles, setDriveFiles] = useState<DriveSpreadsheetItem[]>([]);
+  const [loadingDriveFiles, setLoadingDriveFiles] = useState(false);
+  const [driveFilesError, setDriveFilesError] = useState<string | null>(null);
+
+  // Mandatory Confirmation Dialog for Mutating Workspace Calls
+  const [pendingMutation, setPendingMutation] =
+    useState<PendingSheetMutation | null>(null);
+  const [mutationBusy, setMutationBusy] = useState(false);
+
+  // Core 3D & Dashboard UI State
   const [viewMode, setViewMode] = useState<'world3d' | 'dashboard'>(() =>
     initialQuery.get('autostart') === '1' ||
     initialQuery.get('view') === 'dashboard'
@@ -68,33 +124,25 @@ export default function App() {
     return 'overview';
   });
 
-  const [orders, setOrders] = useState<DeliveryOrder[]>(INITIAL_ORDERS);
+  // Live Google Sheets Workspace Data (starts empty — never seeded when signed out)
+  const [orders, setOrders] = useState<DeliveryOrder[]>([]);
   const [accounts, setAccounts] = useState<Array<{ name: string; role: string }>>(
-    INITIAL_ACCOUNTS
+    []
   );
-  const [activeOperator, setActiveOperator] = useState<string>(
-    INITIAL_ACCOUNTS[0]?.name ?? 'ALI'
-  );
+  const [activeOperator, setActiveOperator] = useState<string>('Operator Store');
   const [notifications, setNotifications] = useState<WhatsAppNotification[]>(
     []
   );
   const [rules, setRules] = useState<WhatsAppRules>(DEFAULT_RULES);
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(
-    INITIAL_ORDERS[0]?.id ?? null
-  );
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
-  const [syncSource, setSyncSource] = useState<
-    'google-sheets-live' | 'sheet-snapshot'
-  >('sheet-snapshot');
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(
     new Date().toISOString()
   );
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const orderSignatureRef = useRef<string>(
-    computeOrdersSignature(INITIAL_ORDERS)
-  );
+  const orderSignatureRef = useRef<string>('');
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -103,94 +151,239 @@ export default function App() {
     }, 3400);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/bootstrap', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data || cancelled) return;
-        if (Array.isArray(data.orders) && data.orders.length > 0) {
-          setOrders(data.orders);
-          orderSignatureRef.current = computeOrdersSignature(data.orders);
-        }
-        if (Array.isArray(data.accounts) && data.accounts.length > 0) {
-          setAccounts(data.accounts);
-        }
-        if (Array.isArray(data.notifications)) {
-          setNotifications(data.notifications);
-        }
-        if (data.rules) {
-          setRules(data.rules);
-        }
-        if (data.syncSource) {
-          setSyncSource(data.syncSource);
-        }
-        if (data.lastSyncedAt) {
-          setLastSyncedAt(data.lastSyncedAt);
-        }
-      })
-      .catch(() => {
-        // Seed state remains active if backend unreachable
-      });
-
-    return () => {
-      cancelled = true;
-    };
+  const handleWorkspaceApiError = useCallback((err: unknown): string => {
+    if (err instanceof GoogleApiError && err.status === 401) {
+      clearAccessToken();
+      setNeedsAuth(true);
+      setAuthNotice(
+        'Sesi Google berakhir atau akses perlu otorisasi ulang. Silakan Sign in with Google kembali.'
+      );
+      return 'Otorisasi Google berakhir (401).';
+    }
+    return err instanceof Error
+      ? err.message
+      : 'Gagal terhubung ke Google Sheets API.';
   }, []);
 
-  const syncFromServer = useCallback(
-    async (silent: boolean) => {
-      if (!silent) setSyncing(true);
+  const loadSpreadsheet = useCallback(
+    async (
+      spreadsheetId: string,
+      preferredTabName?: string | null,
+      options?: { silent?: boolean; explicitToken?: string }
+    ) => {
+      const token = options?.explicitToken ?? (await getAccessToken());
+      if (!token) {
+        setNeedsAuth(true);
+        return;
+      }
+
+      if (!options?.silent) {
+        setLoadingSheet(true);
+      }
+      setSheetError(null);
+
       try {
-        const res = await fetch(`/api/sync?_t=${Date.now()}`, {
-          method: 'POST',
-          cache: 'no-store',
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (Array.isArray(data.orders) && data.orders.length > 0) {
-          const nextSig = computeOrdersSignature(data.orders);
-          const changed = nextSig !== orderSignatureRef.current;
-          orderSignatureRef.current = nextSig;
-          setOrders(data.orders);
-          if (silent && changed) {
-            showToast(
-              `Data Google Sheet diperbarui realtime (${data.orders.length} DO).`
+        const meta = await fetchSpreadsheetMeta(token, spreadsheetId);
+        const chosenTab = selectPreferredLogbookTab(
+          meta.sheets,
+          preferredTabName
+        );
+        if (!chosenTab) {
+          throw new Error('Spreadsheet tidak memiliki tab sheet yang dapat dibaca.');
+        }
+
+        const values = await fetchSheetValues(
+          token,
+          meta.spreadsheetId,
+          chosenTab.title
+        );
+        const parsed = parseLogbookRowsWithMeta(values);
+
+        const nextSig = computeOrdersSignature(parsed.orders);
+        const changed = nextSig !== orderSignatureRef.current;
+        orderSignatureRef.current = nextSig;
+
+        setActiveSpreadsheetId(meta.spreadsheetId);
+        setActiveMeta(meta);
+        setActiveTabTitle(chosenTab.title);
+        setSheetLayout(parsed.layout);
+        setOrders(parsed.orders);
+        setSelectedOrderId((prev) =>
+          prev && parsed.orders.some((o) => o.id === prev)
+            ? prev
+            : (parsed.orders[0]?.id ?? null)
+        );
+        setLastSyncedAt(new Date().toISOString());
+
+        // Optional USER_AKUN tab read if present in the spreadsheet
+        const userTab = meta.sheets.find(
+          (s) => s.title.toUpperCase() === 'USER_AKUN'
+        );
+        if (userTab) {
+          try {
+            const userRows = await fetchSheetValues(
+              token,
+              meta.spreadsheetId,
+              userTab.title,
+              'A1:C50'
             );
+            const parsedAcc = parseUserAccountRows(userRows).map((a) => ({
+              name: a.name,
+              role: a.role,
+            }));
+            if (parsedAcc.length > 0) {
+              setAccounts(parsedAcc);
+              setActiveOperator((prev) =>
+                parsedAcc.some((a) => a.name === prev) ? prev : parsedAcc[0].name
+              );
+            }
+          } catch {
+            // Optional operator tab read failure does not block DO monitoring
           }
         }
-        if (Array.isArray(data.accounts) && data.accounts.length > 0) {
-          setAccounts(data.accounts);
-        }
-        setSyncSource(data.syncSource ?? 'sheet-snapshot');
-        setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
-        if (!silent) {
+
+        if (options?.silent && changed) {
           showToast(
-            data.syncSource === 'google-sheets-live'
-              ? `Sinkronisasi Google Sheet live berhasil (${data.orders.length} DO).`
-              : `Data logbook diperbarui (${data.orders.length} DO).`
+            `Google Sheets diperbarui realtime (${parsed.orders.length} DO).`
           );
         }
-      } catch {
-        // Non-fatal background sync error
+      } catch (err) {
+        const msg = handleWorkspaceApiError(err);
+        setSheetError(msg);
+      } finally {
+        if (!options?.silent) {
+          setLoadingSheet(false);
+        }
+      }
+    },
+    [handleWorkspaceApiError, showToast]
+  );
+
+  const loadDriveFiles = useCallback(
+    async (search = '') => {
+      const token = await getAccessToken();
+      if (!token) {
+        setNeedsAuth(true);
+        return;
+      }
+      setLoadingDriveFiles(true);
+      setDriveFilesError(null);
+      try {
+        const list = await listDriveSpreadsheets(token, search);
+        setDriveFiles(list);
+      } catch (err) {
+        setDriveFilesError(handleWorkspaceApiError(err));
+      } finally {
+        setLoadingDriveFiles(false);
+      }
+    },
+    [handleWorkspaceApiError]
+  );
+
+  useEffect(() => {
+    const unsubscribe = initGoogleAuth(
+      (signedInUser, accessToken) => {
+        setGoogleUser(signedInUser);
+        setNeedsAuth(false);
+        setIsCheckingAuth(false);
+        if (signedInUser.displayName || signedInUser.email) {
+          setActiveOperator(
+            signedInUser.displayName || signedInUser.email || 'Operator Store'
+          );
+        }
+        void loadSpreadsheet(activeSpreadsheetId, activeTabTitle || null, {
+          explicitToken: accessToken,
+        });
+      },
+      () => {
+        setGoogleUser(null);
+        setOrders([]);
+        setAccounts([]);
+        setActiveMeta(null);
+        setNeedsAuth(true);
+        setIsCheckingAuth(false);
+      }
+    );
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleLogin = async () => {
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    try {
+      const result = await signInWithGoogle();
+      if (result) {
+        setGoogleUser(result.user);
+        setNeedsAuth(false);
+        if (result.user.displayName || result.user.email) {
+          setActiveOperator(
+            result.user.displayName || result.user.email || 'Operator Store'
+          );
+        }
+        await loadSpreadsheet(activeSpreadsheetId, activeTabTitle || null, {
+          explicitToken: result.accessToken,
+        });
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.includes('popup')
+          ? 'Pop-up login Google diblokir atau ditutup. Izinkan pop-up browser lalu coba lagi.'
+          : 'Login Google dibatalkan atau gagal. Silakan coba lagi.';
+      setAuthNotice(msg);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logoutGoogle();
+    setOrders([]);
+    setAccounts([]);
+    setActiveMeta(null);
+    setActiveTabTitle('');
+    setNotifications([]);
+    setSelectedOrderId(null);
+    setNeedsAuth(true);
+  };
+
+  const syncFromGoogleSheets = useCallback(
+    async (silent: boolean) => {
+      if (needsAuth || isCheckingAuth) return;
+      if (!silent) setSyncing(true);
+      try {
+        await loadSpreadsheet(activeSpreadsheetId, activeTabTitle || null, {
+          silent,
+        });
+        if (!silent) {
+          showToast('Sinkronisasi Google Sheets selesai.');
+        }
       } finally {
         if (!silent) setSyncing(false);
       }
     },
-    [showToast]
+    [
+      activeSpreadsheetId,
+      activeTabTitle,
+      isCheckingAuth,
+      loadSpreadsheet,
+      needsAuth,
+      showToast,
+    ]
   );
 
   // Automatic real-time polling every 15s + immediate sync on tab focus
   useEffect(() => {
+    if (needsAuth || isCheckingAuth) return;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void syncFromServer(true);
+        void syncFromGoogleSheets(true);
       }
     }, 15_000);
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
-        void syncFromServer(true);
+        void syncFromGoogleSheets(true);
       }
     };
     window.addEventListener('focus', handleResume);
@@ -201,87 +394,33 @@ export default function App() {
       window.removeEventListener('focus', handleResume);
       document.removeEventListener('visibilitychange', handleResume);
     };
-  }, [syncFromServer]);
+  }, [isCheckingAuth, needsAuth, syncFromGoogleSheets]);
 
   const stats = useMemo(
     () => computeDashboardStats(orders, selectedDay),
     [orders, selectedDay]
   );
 
-  const handleSyncSheet = async () => {
-    await syncFromServer(false);
-  };
-
-  const handleAdvanceStage = async (order: DeliveryOrder, nextStage: DOStage) => {
-    const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        stage: nextStage,
-        operatorName: activeOperator,
-        triggerWhatsapp: true,
-      }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        order: DeliveryOrder;
-        notification: WhatsAppNotification | null;
-      };
-      setOrders((prev) =>
-        prev.map((o) => (o.id === data.order.id ? data.order : o))
-      );
-      if (data.notification) {
-        setNotifications((prev) => [data.notification!, ...prev]);
-        showToast(
-          `Status ${data.order.noDo} -> ${STAGE_LABELS[nextStage]} · Notif WA otomatis tercatat`
-        );
-      } else {
-        showToast(`Status ${data.order.noDo} diperbarui ke ${STAGE_LABELS[nextStage]}`);
-      }
-    }
-  };
-
-  const handleUpdatePhone = async (order: DeliveryOrder, phone: string) => {
-    const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, triggerWhatsapp: false }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { order: DeliveryOrder };
-      setOrders((prev) =>
-        prev.map((o) => (o.id === data.order.id ? data.order : o))
-      );
-      showToast(`Nomor WA ${data.order.customerName} disimpan.`);
-    }
-  };
-
-  const handleSendWhatsApp = async (
+  // Queue Google Sheets stage update behind explicit user confirmation dialog
+  const handleAdvanceStage = async (
     order: DeliveryOrder,
-    phone?: string,
-    customMessage?: string
+    nextStage: DOStage
   ) => {
-    const res = await fetch('/api/whatsapp/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        doId: order.id,
-        phone: phone ?? order.phone,
-        customMessage,
-      }),
+    const colLetter =
+      order.statusColLetter ?? sheetLayout?.statusColLetter ?? 'K';
+    const rowNum = order.sheetRowNumber;
+    const cellRange = rowNum ? `${colLetter}${rowNum}` : 'Baris logbook';
+    setPendingMutation({
+      type: 'update_stage',
+      order,
+      nextStage,
+      spreadsheetTitle: activeMeta?.title ?? activeSpreadsheetId,
+      sheetTitle: activeTabTitle || 'LOGBOOK_DATA',
+      cellRange,
     });
-    if (res.ok) {
-      const data = (await res.json()) as { notification: WhatsAppNotification };
-      setNotifications((prev) => [data.notification, ...prev]);
-      if (phone) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === order.id ? { ...o, phone } : o))
-        );
-      }
-      showToast(`Notifikasi WhatsApp untuk ${order.noDo} siap dikirim.`);
-    }
   };
 
+  // Queue new DO row append behind explicit user confirmation dialog
   const handleCreateOrder = async (payload: {
     noDo: string;
     noReceipt: string;
@@ -294,83 +433,300 @@ export default function App() {
     phone: string;
     stage: DOStage;
   }) => {
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    setPendingMutation({
+      type: 'append_order',
+      payload,
+      spreadsheetTitle: activeMeta?.title ?? activeSpreadsheetId,
+      sheetTitle: activeTabTitle || 'LOGBOOK_DATA',
     });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        order: DeliveryOrder;
-        notification: WhatsAppNotification | null;
-      };
-      setOrders((prev) => [data.order, ...prev]);
-      setSelectedOrderId(data.order.id);
-      if (data.notification) {
-        setNotifications((prev) => [data.notification!, ...prev]);
-      }
-      showToast(`DO ${data.order.noDo} ditambahkan ke logbook.`);
+  };
+
+  // Execute confirmed Workspace API mutation
+  const handleConfirmSheetMutation = async () => {
+    if (!pendingMutation) return;
+    const token = await getAccessToken();
+    if (!token) {
+      setPendingMutation(null);
+      setNeedsAuth(true);
+      return;
     }
+
+    setMutationBusy(true);
+    try {
+      if (pendingMutation.type === 'update_stage') {
+        const { order, nextStage, sheetTitle } = pendingMutation;
+        const nextStatusLabel = STAGE_LABELS[nextStage];
+        if (order.sheetRowNumber) {
+          const colLetter =
+            order.statusColLetter ?? sheetLayout?.statusColLetter ?? 'K';
+          await updateSheetCellRange(
+            token,
+            activeSpreadsheetId,
+            sheetTitle,
+            `${colLetter}${order.sheetRowNumber}`,
+            [[nextStatusLabel]]
+          );
+        }
+
+        const nowStamp = new Date()
+          .toISOString()
+          .slice(0, 16)
+          .replace('T', ' ');
+        const updatedOrder: DeliveryOrder = {
+          ...order,
+          stage: nextStage,
+          rawStatus: nextStatusLabel,
+          updatedAt: new Date().toISOString(),
+          timeline: [
+            ...order.timeline,
+            {
+              stage: nextStage,
+              label: nextStatusLabel,
+              timestamp: nowStamp,
+              operator: activeOperator,
+              note: `Tersimpan ke Google Sheet (${sheetTitle})`,
+            },
+          ],
+        };
+
+        setOrders((prev) =>
+          prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+        );
+
+        const msg = buildWhatsAppMessage(
+          updatedOrder,
+          nextStage,
+          rules.senderName
+        );
+        const notif: WhatsAppNotification = {
+          id: `wa-${Date.now()}`,
+          doId: updatedOrder.id,
+          noDo: updatedOrder.noDo,
+          customerName: updatedOrder.customerName,
+          phone: updatedOrder.phone || 'Belum diisi (Link wa.me)',
+          stage: nextStage,
+          message: msg,
+          channel: 'auto-rule',
+          status: 'terkirim',
+          createdAt: nowStamp,
+          waUrl: buildWaMeUrl(updatedOrder.phone, msg),
+        };
+        setNotifications((prev) => [notif, ...prev]);
+        showToast(
+          `Google Sheet diperbarui: ${updatedOrder.noDo} -> ${nextStatusLabel}`
+        );
+      } else if (pendingMutation.type === 'append_order') {
+        const { payload, sheetTitle } = pendingMutation;
+        const nextNo = orders.length + 1;
+        const rowValues = buildAppendRowValues(
+          {
+            no: nextNo,
+            noDo: payload.noDo,
+            noReceipt: payload.noReceipt,
+            customerName: payload.customerName,
+            address: payload.address,
+            koli: payload.koli,
+            smtName: payload.smtName,
+            deliveryDate: payload.deliveryDate,
+            noRt: payload.noRt,
+            statusLabel: STAGE_LABELS[payload.stage],
+          },
+          sheetLayout ?? undefined
+        );
+
+        await appendSheetRow(token, activeSpreadsheetId, sheetTitle, rowValues);
+        await loadSpreadsheet(activeSpreadsheetId, sheetTitle, {
+          silent: true,
+        });
+        showToast(`DO ${payload.noDo} berhasil ditambahkan ke Google Sheets.`);
+      } else if (pendingMutation.type === 'create_spreadsheet') {
+        const createdMeta = await createNewLogbookSpreadsheet(
+          token,
+          pendingMutation.title
+        );
+        setDriveModalOpen(false);
+        await loadSpreadsheet(createdMeta.spreadsheetId, 'LOGBOOK_DATA');
+        showToast(`Spreadsheet "${createdMeta.title}" berhasil dibuat.`);
+      }
+      setPendingMutation(null);
+    } catch (err) {
+      const msg = handleWorkspaceApiError(err);
+      setSheetError(msg);
+      showToast(msg);
+      setPendingMutation(null);
+    } finally {
+      setMutationBusy(false);
+    }
+  };
+
+  const handleUpdatePhone = async (order: DeliveryOrder, phone: string) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.id === order.id ? { ...o, phone } : o))
+    );
+    showToast(`Nomor WA ${order.customerName} diperbarui.`);
+  };
+
+  const handleSendWhatsApp = async (
+    order: DeliveryOrder,
+    phone?: string,
+    customMessage?: string
+  ) => {
+    const targetPhone = phone?.trim() || order.phone || '';
+    const message =
+      customMessage?.trim() ||
+      buildWhatsAppMessage(order, order.stage, rules.senderName);
+    const notif: WhatsAppNotification = {
+      id: `wa-manual-${Date.now()}`,
+      doId: order.id,
+      noDo: order.noDo,
+      customerName: order.customerName,
+      phone: targetPhone || 'Belum diisi (Link wa.me)',
+      stage: order.stage,
+      message,
+      channel: rules.webhookUrl ? 'webhook' : 'manual',
+      status: 'terkirim',
+      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      waUrl: buildWaMeUrl(targetPhone, message),
+    };
+    setNotifications((prev) => [notif, ...prev]);
+    if (targetPhone && targetPhone !== order.phone) {
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, phone: targetPhone } : o))
+      );
+    }
+    showToast(`Notifikasi WhatsApp untuk ${order.noDo} siap dikirim.`);
   };
 
   const handleUpdateRules = async (next: WhatsAppRules) => {
     setRules(next);
-    await fetch('/api/whatsapp/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(next),
-    });
     showToast('Pengaturan notifikasi WhatsApp disimpan.');
   };
 
-  if (viewMode === 'world3d') {
+  const handleOpenDrivePicker = () => {
+    setDriveModalOpen(true);
+    void loadDriveFiles();
+  };
+
+  if (isCheckingAuth) {
+    return <AuthLoadingScreen />;
+  }
+
+  if (needsAuth) {
     return (
-      <LogisticsWorld3D
-        orders={orders}
-        stats={stats}
-        activeScene={activeScene}
-        syncSource={syncSource}
-        onSelectScene={setActiveScene}
-        onOpenDashboard={(tab = 'overview') => {
-          setDashboardTab(tab);
-          setViewMode('dashboard');
-        }}
-        onSelectOrderFrom3D={(order) => {
-          setSelectedOrderId(order.id);
-          setDashboardTab('overview');
-          setViewMode('dashboard');
-        }}
+      <GoogleConnectScreen
+        onSignIn={handleLogin}
+        isSigningIn={isLoggingIn}
+        notice={authNotice}
       />
     );
   }
 
+  const effectiveAccounts =
+    accounts.length > 0
+      ? accounts
+      : [
+          {
+            name: activeOperator,
+            role: googleUser?.email || 'Google Workspace Operator',
+          },
+        ];
+
   return (
-    <DashboardOS
-      orders={orders}
-      stats={stats}
-      accounts={accounts}
-      activeOperator={activeOperator}
-      onSwitchOperator={setActiveOperator}
-      notifications={notifications}
-      rules={rules}
-      activeTab={dashboardTab}
-      onTabChange={setDashboardTab}
-      selectedOrderId={selectedOrderId}
-      onSelectOrderId={setSelectedOrderId}
-      selectedDay={selectedDay}
-      onSelectDay={setSelectedDay}
-      syncSource={syncSource}
-      lastSyncedAt={lastSyncedAt}
-      syncing={syncing}
-      onSyncSheet={handleSyncSheet}
-      onAdvanceStage={handleAdvanceStage}
-      onUpdatePhone={handleUpdatePhone}
-      onSendWhatsApp={handleSendWhatsApp}
-      onCreateOrder={handleCreateOrder}
-      onUpdateRules={handleUpdateRules}
-      onBackTo3D={() => setViewMode('world3d')}
-      onNotify={showToast}
-      toastMessage={toastMessage}
-    />
+    <>
+      {viewMode === 'world3d' ? (
+        <LogisticsWorld3D
+          orders={orders}
+          stats={stats}
+          activeScene={activeScene}
+          syncSource="google-sheets-live"
+          activeSheetTitle={activeMeta?.title}
+          activeTabTitle={activeTabTitle}
+          userEmail={googleUser?.email}
+          loadingSheet={loadingSheet}
+          sheetError={sheetError}
+          onRetrySheet={() => void syncFromGoogleSheets(false)}
+          onOpenDrivePicker={handleOpenDrivePicker}
+          onSignOut={() => void handleSignOut()}
+          onSelectScene={setActiveScene}
+          onOpenDashboard={(tab = 'overview') => {
+            setDashboardTab(tab);
+            setViewMode('dashboard');
+          }}
+          onSelectOrderFrom3D={(order) => {
+            setSelectedOrderId(order.id);
+            setDashboardTab('overview');
+            setViewMode('dashboard');
+          }}
+        />
+      ) : (
+        <DashboardOS
+          orders={orders}
+          stats={stats}
+          accounts={effectiveAccounts}
+          activeOperator={activeOperator}
+          onSwitchOperator={setActiveOperator}
+          notifications={notifications}
+          rules={rules}
+          activeTab={dashboardTab}
+          onTabChange={setDashboardTab}
+          selectedOrderId={selectedOrderId}
+          onSelectOrderId={setSelectedOrderId}
+          selectedDay={selectedDay}
+          onSelectDay={setSelectedDay}
+          syncSource="google-sheets-live"
+          lastSyncedAt={lastSyncedAt}
+          syncing={syncing}
+          loadingSheet={loadingSheet}
+          sheetError={sheetError}
+          activeSpreadsheetTitle={activeMeta?.title}
+          activeTabTitle={activeTabTitle}
+          userEmail={googleUser?.email}
+          onRetrySheet={() => void syncFromGoogleSheets(false)}
+          onOpenDrivePicker={handleOpenDrivePicker}
+          onSignOut={() => void handleSignOut()}
+          onSyncSheet={() => syncFromGoogleSheets(false)}
+          onAdvanceStage={handleAdvanceStage}
+          onUpdatePhone={handleUpdatePhone}
+          onSendWhatsApp={handleSendWhatsApp}
+          onCreateOrder={handleCreateOrder}
+          onUpdateRules={handleUpdateRules}
+          onBackTo3D={() => setViewMode('world3d')}
+          onNotify={showToast}
+          toastMessage={toastMessage}
+        />
+      )}
+
+      <DriveSpreadsheetModal
+        open={driveModalOpen}
+        onClose={() => setDriveModalOpen(false)}
+        files={driveFiles}
+        loadingFiles={loadingDriveFiles}
+        filesError={driveFilesError}
+        activeSpreadsheetId={activeSpreadsheetId}
+        activeMeta={activeMeta}
+        activeTabTitle={activeTabTitle}
+        onRefreshDriveFiles={loadDriveFiles}
+        onSelectSpreadsheet={async (id, preferredTab) => {
+          await loadSpreadsheet(id, preferredTab ?? null);
+          setDriveModalOpen(false);
+        }}
+        onSelectTab={async (tabTitle) => {
+          await loadSpreadsheet(activeSpreadsheetId, tabTitle);
+          setDriveModalOpen(false);
+        }}
+        onRequestCreateSpreadsheet={(title) =>
+          setPendingMutation({ type: 'create_spreadsheet', title })
+        }
+      />
+
+      <SheetActionModal
+        mutation={pendingMutation}
+        busy={mutationBusy}
+        onConfirm={handleConfirmSheetMutation}
+        onCancel={() => {
+          if (!mutationBusy) setPendingMutation(null);
+        }}
+      />
+    </>
   );
 }

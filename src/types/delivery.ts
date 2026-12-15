@@ -65,6 +65,30 @@ export interface DeliveryOrder {
   phone: string;
   updatedAt: string;
   timeline: TimelineEntry[];
+  sheetRowNumber?: number;
+  statusColLetter?: string;
+  rtColLetter?: string;
+}
+
+export interface DriveSpreadsheetItem {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+  webViewLink?: string;
+}
+
+export interface SheetTabInfo {
+  sheetId: number;
+  title: string;
+  rowCount?: number;
+  columnCount?: number;
+}
+
+export interface SpreadsheetMeta {
+  spreadsheetId: string;
+  title: string;
+  spreadsheetUrl?: string;
+  sheets: SheetTabInfo[];
 }
 
 export interface OperatorAccount {

@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildAppendRowValues,
   buildGoogleSheetCsvUrl,
   buildWaMeUrl,
   buildWhatsAppMessage,
   classifyAddressCity,
+  colIndexToLetter,
   computeCityContributions,
   computeDashboardStats,
   computeOrdersSignature,
@@ -16,6 +18,8 @@ import {
   normalizeIndonesianPhone,
   parseCsvRows,
   parseLogbookCsv,
+  parseLogbookRowsWithMeta,
+  parseUserAccountRows,
   parseUserAccounts,
 } from './sheetParser';
 
@@ -157,3 +161,74 @@ test('WhatsApp message and phone normalization produce valid wa.me links', () =>
   const sig2 = computeOrdersSignature([{ ...sampleOrder, stage: 'diterima' }]);
   assert.notEqual(sig1, sig2);
 });
+
+test('colIndexToLetter and parseLogbookRowsWithMeta track exact Google Sheets coordinates', () => {
+  assert.equal(colIndexToLetter(0), 'A');
+  assert.equal(colIndexToLetter(9), 'J');
+  assert.equal(colIndexToLetter(10), 'K');
+  assert.equal(colIndexToLetter(26), 'AA');
+
+  const rows = [
+    [
+      '',
+      'NO',
+      'NOMOR DO',
+      'NOMOR RECEIPT',
+      'NAMA CUSTOMER',
+      'ALAMAT CUSTOMER',
+      'KOLI',
+      'NAMA SMT',
+      'TANGGAL PENGIRIMAN',
+      'NOMOR REQUEST TRANSPORT',
+      'KETERANGAN STATUS PENGIRIMAN',
+    ],
+    [
+      '',
+      '1',
+      'F2.XK.000900',
+      'UF2.1.20261215.1',
+      'BUDI SANTOSO',
+      'PCI BLOK D2 NO 12 CIBEBER CILEGON',
+      '3',
+      'AMELIA',
+      '2026-12-15',
+      'RT30999',
+      'Siap Kirim',
+    ],
+  ];
+
+  const { orders, layout } = parseLogbookRowsWithMeta(rows);
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].sheetRowNumber, 2);
+  assert.equal(orders[0].statusColLetter, 'K');
+  assert.equal(orders[0].rtColLetter, 'J');
+  assert.equal(orders[0].noDo, 'F2.XK.000900');
+
+  const appended = buildAppendRowValues(
+    {
+      no: 2,
+      noDo: 'F2.XK.000901',
+      noReceipt: '-',
+      customerName: 'SITI',
+      address: 'Cilegon',
+      koli: 2,
+      smtName: 'ALI',
+      deliveryDate: '2026-12-15',
+      noRt: 'RT31000',
+      statusLabel: 'Persiapan Barang',
+    },
+    layout
+  );
+  assert.equal(appended[0], '');
+  assert.equal(appended[layout.noDoCol], 'F2.XK.000901');
+  assert.equal(appended[layout.statusCol], 'Persiapan Barang');
+
+  const accounts = parseUserAccountRows([
+    ['NAMA', 'PIN'],
+    ['ALI', '112233'],
+    ['KING EMYU', '999999'],
+  ]);
+  assert.equal(accounts.length, 2);
+  assert.equal(accounts[1].role, 'Store Logistics Lead');
+});
+

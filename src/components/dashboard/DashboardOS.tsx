@@ -3,7 +3,9 @@ import {
   BarChart3,
   Box,
   ClipboardList,
+  FolderOpen,
   LayoutDashboard,
+  LogOut,
   Map as MapIcon,
   MessageCircle,
   RefreshCw,
@@ -56,6 +58,14 @@ interface DashboardOSProps {
   syncSource: 'google-sheets-live' | 'sheet-snapshot';
   lastSyncedAt: string;
   syncing: boolean;
+  loadingSheet?: boolean;
+  sheetError?: string | null;
+  activeSpreadsheetTitle?: string;
+  activeTabTitle?: string;
+  userEmail?: string | null;
+  onRetrySheet?: () => void;
+  onOpenDrivePicker?: () => void;
+  onSignOut?: () => void;
   onSyncSheet: () => Promise<void>;
   onAdvanceStage: (order: DeliveryOrder, nextStage: DOStage) => Promise<void>;
   onUpdatePhone: (order: DeliveryOrder, phone: string) => Promise<void>;
@@ -99,6 +109,14 @@ export function DashboardOS({
   syncSource,
   lastSyncedAt,
   syncing,
+  loadingSheet = false,
+  sheetError = null,
+  activeSpreadsheetTitle,
+  activeTabTitle,
+  userEmail,
+  onRetrySheet,
+  onOpenDrivePicker,
+  onSignOut,
   onSyncSheet,
   onAdvanceStage,
   onUpdatePhone,
@@ -200,8 +218,26 @@ export function DashboardOS({
           </div>
         </div>
 
-        {/* Right Controls: Real-time Google Sheet Sync + Operator Profile */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Right Controls: Drive Sheet Picker + Real-time Google Sheet Sync + Operator Profile */}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onOpenDrivePicker && (
+            <button
+              type="button"
+              onClick={onOpenDrivePicker}
+              title={
+                activeSpreadsheetTitle
+                  ? `${activeSpreadsheetTitle}${activeTabTitle ? ` · ${activeTabTitle}` : ''}`
+                  : 'Pilih file Google Sheets dari Drive'
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-100 transition-colors whitespace-nowrap cursor-pointer max-w-[200px]"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span className="truncate">
+                {activeTabTitle ? activeTabTitle : 'Pilih Sheet'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onSyncSheet}
@@ -222,6 +258,7 @@ export function DashboardOS({
           <button
             type="button"
             onClick={() => onTabChange('team')}
+            title={userEmail ? `Google: ${userEmail}` : activeOperator}
             className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 cursor-pointer"
           >
             <span className="w-6 h-6 rounded-lg bg-sky-400 text-slate-950 font-mono text-[10px] font-bold inline-flex items-center justify-center">
@@ -231,6 +268,18 @@ export function DashboardOS({
               {activeOperator}
             </span>
           </button>
+
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={userEmail ? `Keluar (${userEmail})` : 'Keluar Google'}
+              aria-label="Keluar dari akun Google"
+              className="p-2 rounded-xl bg-white/5 hover:bg-red-500/20 border border-white/10 text-slate-300 hover:text-red-200 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -287,7 +336,90 @@ export function DashboardOS({
 
         {/* Primary View Content */}
         <main className="flex-1 min-w-0 min-h-0 lg:overflow-y-auto os-scroll">
-          {activeTab === 'overview' && (
+          {sheetError && (
+            <div
+              role="alert"
+              className="mb-3.5 rounded-2xl bg-red-500/15 border border-red-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-red-100"
+            >
+              <span>{sheetError}</span>
+              <div className="flex items-center gap-2">
+                {onOpenDrivePicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenDrivePicker}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer"
+                  >
+                    Pilih Spreadsheet Lain
+                  </button>
+                )}
+                {onRetrySheet && (
+                  <button
+                    type="button"
+                    onClick={onRetrySheet}
+                    className="px-3 py-1.5 rounded-lg bg-red-500 hover:bg-red-400 text-white font-semibold cursor-pointer"
+                  >
+                    Coba Muat Ulang
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {loadingSheet && orders.length === 0 ? (
+            <div
+              data-testid="sheet-loading-skeleton"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-3.5 animate-pulse"
+            >
+              <div className="xl:col-span-8 flex flex-col gap-3.5">
+                <div className="h-[360px] rounded-2xl bg-[#101B25]/90 border border-white/10 p-6 flex flex-col justify-between">
+                  <div className="h-5 w-52 rounded bg-white/10" />
+                  <div className="h-44 rounded-xl bg-white/5" />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+                  <div className="md:col-span-5 h-52 rounded-2xl bg-[#101B25]/90 border border-white/10" />
+                  <div className="md:col-span-7 h-52 rounded-2xl bg-[#101B25]/90 border border-white/10" />
+                </div>
+              </div>
+              <div className="xl:col-span-4 flex flex-col gap-3.5">
+                <div className="h-44 rounded-2xl bg-[#101B25]/90 border border-white/10" />
+                <div className="h-44 rounded-2xl bg-[#101B25]/90 border border-white/10" />
+                <div className="h-44 rounded-2xl bg-[#101B25]/90 border border-white/10" />
+              </div>
+            </div>
+          ) : activeTab === 'overview' && !loadingSheet && !sheetError && orders.length === 0 ? (
+            <div
+              data-testid="sheet-empty-state"
+              className="rounded-2xl bg-[#101B25]/90 border border-white/10 p-8 text-center max-w-xl mx-auto my-8"
+            >
+              <p className="text-base font-display font-bold text-white">
+                Tidak ada baris Delivery Order pada tab "{activeTabTitle || 'Sheet'}"
+              </p>
+              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+                Spreadsheet "{activeSpreadsheetTitle || 'Google Sheets'}" berhasil terhubung, namun belum ada data DO yang cocok dengan struktur kolom logbook pada tab ini.
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                {onOpenDrivePicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenDrivePicker}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>Pilih Tab / Spreadsheet Lain</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onTabChange('logbook')}
+                  className="px-4 py-2 text-xs font-medium rounded-xl bg-white/10 hover:bg-white/15 text-slate-100 cursor-pointer"
+                >
+                  Buka Tabel Logbook
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {activeTab === 'overview' && orders.length > 0 && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5 h-full">
               {/* Left/Center Spatial Map + Bottom Analytics */}
               <div className="xl:col-span-8 flex flex-col gap-3.5 min-h-[540px]">

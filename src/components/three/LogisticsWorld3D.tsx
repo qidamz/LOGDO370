@@ -7,10 +7,13 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  FolderOpen,
   Home,
+  LogOut,
   Minus,
   Moon,
   Plus,
+  RefreshCw,
   RotateCcw,
   Sun,
   SunMoon,
@@ -49,6 +52,14 @@ interface LogisticsWorld3DProps {
   stats: DashboardStats;
   activeScene: Scene3DId;
   syncSource?: 'google-sheets-live' | 'sheet-snapshot';
+  activeSheetTitle?: string;
+  activeTabTitle?: string;
+  userEmail?: string | null;
+  loadingSheet?: boolean;
+  sheetError?: string | null;
+  onRetrySheet?: () => void;
+  onOpenDrivePicker?: () => void;
+  onSignOut?: () => void;
   onSelectScene: (scene: Scene3DId) => void;
   onOpenDashboard: (
     tab?: 'overview' | 'map' | 'logbook' | 'recap' | 'whatsapp' | 'team',
@@ -159,6 +170,14 @@ export function LogisticsWorld3D({
   stats,
   activeScene,
   syncSource = 'google-sheets-live',
+  activeSheetTitle,
+  activeTabTitle,
+  userEmail,
+  loadingSheet = false,
+  sheetError = null,
+  onRetrySheet,
+  onOpenDrivePicker,
+  onSignOut,
   onSelectScene,
   onOpenDashboard,
   onSelectOrderFrom3D,
@@ -1129,7 +1148,17 @@ export function LogisticsWorld3D({
           </button>
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenDrivePicker && (
+            <button
+              type="button"
+              onClick={onOpenDrivePicker}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${secondaryBtn}`}
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{activeTabTitle ? `Sheet: ${activeTabTitle}` : 'Pilih Sheet'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenDashboard('overview')}
@@ -1137,6 +1166,17 @@ export function LogisticsWorld3D({
           >
             Buka Dashboard OS
           </button>
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={userEmail ? `Keluar (${userEmail})` : 'Keluar Google'}
+              aria-label="Keluar dari akun Google"
+              className={`p-2 border rounded-md transition-colors shrink-0 cursor-pointer ${secondaryBtn}`}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -1174,18 +1214,57 @@ export function LogisticsWorld3D({
         className={`pointer-events-auto absolute z-10 left-6 lg:left-10 top-22 lg:top-24 max-w-[380px] border rounded-xl p-5 shadow-sm transition-colors duration-500 ${surfaceCard}`}
       >
         <p
-          className={`text-xs font-semibold tracking-tight ${
+          className={`text-xs font-semibold tracking-tight truncate ${
             effectiveNight ? 'text-sky-300' : 'text-[#13447C]'
           }`}
         >
-          Informa Cilegon Center Mall · {syncSource === 'google-sheets-live' ? 'Live Google Sheet' : 'Real-Time Monitor'}
+          Informa Cilegon Center Mall ·{' '}
+          {activeSheetTitle
+            ? activeSheetTitle
+            : syncSource === 'google-sheets-live'
+              ? 'Live Google Sheet'
+              : 'Google Sheets Monitor'}
         </p>
         <h1 className="mt-2 text-2xl lg:text-3xl font-display font-bold leading-tight text-balance">
           Monitoring Delivery Order Store dari Gudang hingga Customer
         </h1>
         <p className={`mt-3 text-sm leading-relaxed ${mutedText}`}>
-          Armada container Informa, jalur kota Banten, terminal flagship, dan perumahan cluster dengan sinkronisasi Google Sheet otomatis setiap 15 detik.
+          Armada container Informa, jalur kota Banten, terminal flagship, dan perumahan cluster dengan sinkronisasi Google Sheets API secara real-time.
         </p>
+
+        {loadingSheet && (
+          <div
+            role="status"
+            className={`mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
+              effectiveNight
+                ? 'bg-sky-500/15 text-sky-200 border border-sky-400/25'
+                : 'bg-sky-50 text-[#13447C] border border-sky-200'
+            }`}
+          >
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span>Memuat data Google Sheets...</span>
+          </div>
+        )}
+
+        {sheetError && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg bg-red-500/15 border border-red-400/35 px-3 py-2 text-xs text-red-700 dark:text-red-200 flex items-center justify-between gap-2"
+          >
+            <span className={effectiveNight ? 'text-red-200' : 'text-red-700'}>
+              {sheetError}
+            </span>
+            {onRetrySheet && (
+              <button
+                type="button"
+                onClick={onRetrySheet}
+                className="px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+              >
+                Coba Lagi
+              </button>
+            )}
+          </div>
+        )}
 
         <div
           className={`mt-4 pt-3.5 border-t flex items-center gap-4 text-xs font-medium tabular-nums ${
