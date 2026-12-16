@@ -26,6 +26,10 @@ import type {
   WhatsAppRules,
 } from './types/delivery';
 import {
+  buildClientFallbackSnapshot,
+  verifyCredentialsFallback,
+} from './services/clientSheetFallback';
+import {
   SHEET_ID,
   STAGE_LABELS,
   computeDashboardStats,
@@ -226,11 +230,17 @@ export default function App() {
       const data = (await res.json()) as BootstrapApiPayload;
       applyServerSnapshot(data, { silent: false });
     } catch (err) {
-      setSheetError(
+      const reason =
         err instanceof Error
           ? err.message
-          : 'Gagal terhubung otomatis ke database Google Sheets.'
-      );
+          : 'Gagal terhubung otomatis ke database Google Sheets.';
+      try {
+        const fallback = await buildClientFallbackSnapshot(reason);
+        applyServerSnapshot(fallback, { silent: false });
+      } catch {
+        setSyncSource('sheet-snapshot');
+        setSheetError(reason);
+      }
     } finally {
       setLoadingSheet(false);
     }
@@ -258,13 +268,25 @@ export default function App() {
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Gagal menyinkronkan sheet.';
+        if (allOrders.length === 0) {
+          try {
+            const fallback = await buildClientFallbackSnapshot(msg);
+            applyServerSnapshot(fallback, { silent });
+            if (!silent) {
+              showToast(`Database dimuat (${fallback.orders.length} DO).`);
+            }
+            return;
+          } catch {
+            // keep error below
+          }
+        }
         setSheetError(msg);
         if (!silent) showToast(msg);
       } finally {
         if (!silent) setSyncing(false);
       }
     },
-    [applyServerSnapshot, showToast]
+    [allOrders.length, applyServerSnapshot, showToast]
   );
 
   // Automatic real-time polling every 15s + immediate sync on tab focus
@@ -295,12 +317,28 @@ export default function App() {
     name: string;
     pin: string;
   }): Promise<string | null> => {
+    const commitSession = (role: UserRole, operatorName: string) => {
+      const nextSession: AuthSession = { role, operatorName };
+      setAuthSession(nextSession);
+      setActiveOperator(operatorName);
+      try {
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+      } catch {
+        // Ignore storage write error
+      }
+    };
+
     try {
       const res = await fetch('/api/auth/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
+
+      if (res.status >= 500) {
+        throw new Error(`Server auth HTTP ${res.status}`);
+      }
+
       const data = (await res.json()) as {
         ok?: boolean;
         role?: UserRole;
@@ -310,22 +348,15 @@ export default function App() {
       if (!res.ok || !data.ok || !data.role || !data.account) {
         return data.error || 'Kredensial tidak valid.';
       }
-      const nextSession: AuthSession = {
-        role: data.role,
-        operatorName: data.account.name,
-      };
-      setAuthSession(nextSession);
-      setActiveOperator(data.account.name);
-      try {
-        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
-      } catch {
-        // Ignore storage write error
-      }
+      commitSession(data.role, data.account.name);
       return null;
-    } catch (err) {
-      return err instanceof Error
-        ? err.message
-        : 'Gagal menghubungi server verifikasi akun.';
+    } catch {
+      const fallback = await verifyCredentialsFallback(payload);
+      if (fallback.ok && fallback.role && fallback.account) {
+        commitSession(fallback.role, fallback.account.name);
+        return null;
+      }
+      return fallback.error || 'Gagal menghubungi server verifikasi akun.';
     }
   };
 

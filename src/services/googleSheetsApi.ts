@@ -2,13 +2,13 @@ import {
   isExcludedLogBookTab,
   isExcludedMetaSheet,
   parseSheetTabDate,
-} from '../utils/sheetParser';
+} from '../utils/sheetParser.js';
 import type {
   ActiveSheetPeriod,
   DriveSpreadsheetItem,
   SheetTabInfo,
   SpreadsheetMeta,
-} from '../types/delivery';
+} from '../types/delivery.js';
 
 export class GoogleApiError extends Error {
   status: number;

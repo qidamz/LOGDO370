@@ -11,7 +11,7 @@ import type {
   OperatorAccount,
   SheetTabInfo,
   WhatsAppNotification,
-} from '../types/delivery';
+} from '../types/delivery.js';
 
 export const SHEET_ID = '13rWYsOQR-AwR32kbKmC-KO8zHS0JCED7lD1zMf50iaM';
 export const LOGBOOK_GID = '2031344989';

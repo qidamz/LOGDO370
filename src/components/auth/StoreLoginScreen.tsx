@@ -110,7 +110,7 @@ export function StoreLoginScreen({
             ) : (
               <CheckCircle2
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  syncSource === 'google-sheets-live'
+                  syncSource === 'google-sheets-live' && !sheetError && totalDo > 0
                     ? 'text-emerald-400'
                     : 'text-amber-400'
                 }`}
@@ -119,9 +119,11 @@ export function StoreLoginScreen({
             <span className="text-slate-200 truncate">
               {loadingSheet
                 ? 'Menghubungkan ke Google Sheets...'
-                : syncSource === 'google-sheets-live'
-                  ? `Database Terhubung Otomatis · ${totalDo} DO (${totalTabs} Tab)`
-                  : `Snapshot Tersedia · ${totalDo} DO`}
+                : totalDo === 0 && sheetError
+                  ? `Koneksi Terbatas · ${totalDo} DO (${totalTabs} Tab)`
+                  : syncSource === 'google-sheets-live'
+                    ? `Database Terhubung Otomatis · ${totalDo} DO (${totalTabs} Tab)`
+                    : `Snapshot Aktif · ${totalDo} DO (${totalTabs} Tab)`}
             </span>
           </div>
           <button

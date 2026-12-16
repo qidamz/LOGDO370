@@ -1,20 +1,21 @@
 import express from 'express';
+import http from 'node:http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import type { WhatsAppRules } from './src/types/delivery';
-import bootstrapHandler from './api/bootstrap';
-import syncHandler from './api/sync';
-import authVerifyHandler from './api/auth/verify';
-import ordersIndexHandler from './api/orders/index';
-import ordersIdHandler from './api/orders/[id]';
-import whatsappSendHandler from './api/whatsapp/send';
+import type { WhatsAppRules } from './src/types/delivery.js';
+import bootstrapHandler from './api/bootstrap.js';
+import syncHandler from './api/sync.js';
+import authVerifyHandler from './api/auth/verify.js';
+import ordersIndexHandler from './api/orders/index.js';
+import ordersIdHandler from './api/orders/[id].js';
+import whatsappSendHandler from './api/whatsapp/send.js';
 import {
   fetchLiveSheetSnapshot,
   loadOverlay,
   saveOverlay,
   type ApiRequest,
   type ApiResponse,
-} from './api/_runtime';
+} from './api/_runtime.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,11 +57,17 @@ async function startServer() {
     res.json({ rules: overlay.rules });
   });
 
+  const httpServer = http.createServer(app);
   const isProd = process.env.NODE_ENV === 'production';
+  const hmrEnabled = process.env.DISABLE_HMR !== 'true';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrEnabled,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -73,7 +80,7 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Cilegon DO server listening on http://localhost:${port}`);
   });
 }
